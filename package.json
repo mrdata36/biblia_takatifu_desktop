@@ -1,0 +1,106 @@
+{
+  "name": "mrdata-bible-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A secure offline Bible reading desktop application.",
+  "author": {
+    "name": "Mrdata Tech",
+    "email": "tzdatascientist36@gmail"
+  },
+  "desktopName": "mrdata-bible-desktop",
+  "homepage": "mailto:tzdatascientist36@gmail",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "dev": "concurrently -k -s first \"vite\" \"npm run electron:dev\"",
+    "electron:dev": "npm run rebuild:native && npm run build:main && wait-on http://127.0.0.1:5173 && electron .",
+    "build": "npm run typecheck && npm run build:main && vite build",
+    "build:main": "tsc -p tsconfig.main.json",
+    "rebuild:native": "node scripts/rebuild-native.cjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run typecheck && npm run build && tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
+    "preview": "vite preview",
+    "generate:brand-assets": "node scripts/generate-brand-assets.cjs",
+    "dist": "npm run generate:brand-assets && npm run build && electron-builder",
+    "dist:linux": "npm run generate:brand-assets && npm run build && electron-builder --linux AppImage deb",
+    "dist:win": "npm run generate:brand-assets && npm run build && electron-builder --win nsis",
+    "dist:mac": "npm run generate:brand-assets && npm run build && electron-builder --mac dmg"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "fast-xml-parser": "^5.12.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.1",
+    "concurrently": "^9.2.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.7",
+    "wait-on": "^9.0.3"
+  },
+  "build": {
+    "appId": "com.mrdatatech.mrdata-bible-desktop",
+    "productName": "Mrdata Bible Desktop",
+    "directories": {
+      "buildResources": "build",
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/bible-data",
+        "to": "bible-data",
+        "filter": [
+          "**/*.xml"
+        ]
+      }
+    ],
+    "publish": [],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "npmRebuild": true,
+    "linux": {
+      "category": "Education",
+      "maintainer": "Mrdata Tech <tzdatascientist36@gmail>",
+      "syncDesktopName": true,
+      "synopsis": "Offline Bible reading and study",
+      "icon": "build/icons",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
+    },
+    "win": {
+      "icon": "build/icons/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerSidebar": "build/installer-sidebar.bmp"
+    },
+    "mac": {
+      "category": "public.app-category.education",
+      "icon": "build/icons/icon.icns",
+      "target": [
+        "dmg"
+      ]
+    },
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}"
+  }
+}
