@@ -48,12 +48,12 @@ jobs:
         run: npm test
 
       - name: Build installer
-        run: npm run ${{ matrix.script }}
+        run: npm run ${{ matrix.script }} -- --publish never
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mrdata-bible-${{ matrix.platform }}
+          name: biblia-takatifu-${{ matrix.platform }}
           path: ${{ matrix.artifacts }}
           if-no-files-found: error
 

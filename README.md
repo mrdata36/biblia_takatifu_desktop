@@ -1,4 +1,4 @@
-# Mrdata Bible Desktop
+# BIBLIA TAKATIFU DESKTOP
 
 An offline cross-platform Bible reading desktop application built with Electron,
 React, Vite, and TypeScript.

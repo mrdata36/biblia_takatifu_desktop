@@ -80,7 +80,7 @@ const MENU_GROUPS: Array<{ label: string; entries: MenuEntry[] }> = [
   {
     label: "Help",
     entries: [
-      { label: "About Mrdata Bible", action: "about" },
+      { label: "About Biblia Takatifu", action: "about" },
       { label: "Focus search", shortcut: "Ctrl+K", kind: "info" },
       { label: "Presentation mode", shortcut: "Ctrl+P", kind: "info" },
       { label: "Exit presentation", shortcut: "Esc", kind: "info" },
@@ -227,7 +227,7 @@ export default function AppTitleBar({
         <span className="titlebar-app-mark" aria-hidden="true">
           <span />
         </span>
-        <span className="titlebar-brand-name">Mrdata Bible</span>
+        <span className="titlebar-brand-name">Biblia Takatifu</span>
         <div className="titlebar-menu-wrap">
           <button
             type="button"

@@ -63,14 +63,14 @@ export default function AboutDialog({
           <span />
         </div>
         <p className="eyebrow">About</p>
-        <h2 id="about-title">Mrdata Bible Desktop</h2>
+        <h2 id="about-title">BIBLIA TAKATIFU DESKTOP</h2>
         <p className="about-description">
           An offline Bible reading and study application by Mrdata Tech.
         </p>
         <div className="about-contact-list">
           <button type="button" onClick={() => onContact("email")}>
             <span className="about-contact-label">Email</span>
-            <span>tzdatascientist36@gmail</span>
+            <span>tzdatascientist36@gmail.com</span>
           </button>
           <button type="button" onClick={() => onContact("phone")}>
             <span className="about-contact-label">Phone</span>

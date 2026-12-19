@@ -70,8 +70,8 @@ function createBrowserWindow(view: "controller" | "presentation"): BrowserWindow
     show: false,
     title:
       view === "presentation"
-        ? "Mrdata Bible Presentation"
-        : "Mrdata Bible Desktop",
+        ? "Biblia Takatifu Presentation"
+        : "BIBLIA TAKATIFU DESKTOP",
     frame: false,
     backgroundColor: "#1e1f22",
     autoHideMenuBar: true,

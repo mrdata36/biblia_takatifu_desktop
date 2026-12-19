@@ -1,6 +1,6 @@
 # Bible Presentation Output
 
-Presentation opens in a separate, frameless window so the main Mrdata Bible
+Presentation opens in a separate, frameless window so the main Biblia Takatifu
 window remains available as the controller. Use **Present** or `Ctrl+P` in the
 controller to open the output. Search for a reference or choose a result's
 presentation action in the controller to send that passage to the output.

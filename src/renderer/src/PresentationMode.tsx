@@ -149,7 +149,7 @@ export default function PresentationMode({
           <span className="presentation-brand-mark" aria-hidden="true">
             ✦
           </span>
-          <span className="presentation-brand-name">MRDATA BIBLE</span>
+          <span className="presentation-brand-name">BIBLIA TAKATIFU</span>
           <span className="presentation-brand-divider" aria-hidden="true" />
           <span className="presentation-brand-section">Presentation</span>
         </div>

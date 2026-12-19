@@ -8,7 +8,7 @@ import type {
 type TrustedFrame = (event: IpcMainInvokeEvent) => boolean;
 
 const CONTACT_URLS: Record<ContactMethod, string> = {
-  email: "mailto:tzdatascientist36@gmail",
+  email: "mailto:tzdatascientist36@gmail.com",
   phone: "tel:0618408568",
 };
 

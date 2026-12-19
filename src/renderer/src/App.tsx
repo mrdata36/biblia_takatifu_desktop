@@ -1941,7 +1941,7 @@ export default function App() {
                 : "Offline library"}
             </span>
             <span className="footer-separator" aria-hidden="true" />
-            <span>Mrdata Bible Desktop</span>
+            <span>Biblia Takatifu</span>
           </footer>
         </section>
         {activeSection === "reader" && isStudyPanelOpen ? (

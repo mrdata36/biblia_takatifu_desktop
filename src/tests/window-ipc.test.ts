@@ -59,7 +59,7 @@ test("presentation IPC accepts only known control commands", () => {
 test("contact IPC resolves only the configured email and phone actions", () => {
   assert.equal(
     resolveContactUrl("email"),
-    "mailto:tzdatascientist36@gmail",
+    "mailto:tzdatascientist36@gmail.com",
   );
   assert.equal(resolveContactUrl("phone"), "tel:0618408568");
   assert.equal(resolveContactUrl("https://example.com"), null);

@@ -2,13 +2,14 @@
   "name": "mrdata-bible-desktop",
   "version": "0.1.0",
   "private": true,
+  "productName": "BIBLIA TAKATIFU DESKTOP",
   "description": "A secure offline Bible reading desktop application.",
   "author": {
     "name": "Mrdata Tech",
-    "email": "tzdatascientist36@gmail"
+    "email": "tzdatascientist36@gmail.com"
   },
-  "desktopName": "mrdata-bible-desktop",
-  "homepage": "mailto:tzdatascientist36@gmail",
+  "desktopName": "biblia-takatifu-desktop",
+  "homepage": "mailto:tzdatascientist36@gmail.com",
   "main": "dist/main/main.js",
   "scripts": {
     "dev": "concurrently -k -s first \"vite\" \"npm run electron:dev\"",
@@ -45,8 +46,8 @@
     "wait-on": "^9.0.3"
   },
   "build": {
-    "appId": "com.mrdatatech.mrdata-bible-desktop",
-    "productName": "Mrdata Bible Desktop",
+    "appId": "com.mrdatatech.biblia-takatifu-desktop",
+    "productName": "BIBLIA TAKATIFU DESKTOP",
     "directories": {
       "buildResources": "build",
       "output": "release"
@@ -71,9 +72,10 @@
     "npmRebuild": true,
     "linux": {
       "category": "Education",
-      "maintainer": "Mrdata Tech <tzdatascientist36@gmail>",
+      "executableName": "biblia-takatifu-desktop",
+      "maintainer": "Mrdata Tech <tzdatascientist36@gmail.com>",
       "syncDesktopName": true,
-      "synopsis": "Offline Bible reading and study",
+      "synopsis": "Biblia Takatifu - Offline Bible reading and study",
       "icon": "build/icons",
       "target": [
         "AppImage",
@@ -92,6 +94,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "shortcutName": "Biblia Takatifu",
+      "uninstallDisplayName": "${productName} ${version}",
       "installerSidebar": "build/installer-sidebar.bmp"
     },
     "mac": {
@@ -101,6 +105,10 @@
         "dmg"
       ]
     },
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}"
+    "dmg": {
+      "title": "BIBLIA TAKATIFU DESKTOP",
+      "artifactName": "BIBLIA-TAKATIFU-DESKTOP-${version}-${os}-${arch}.${ext}"
+    },
+    "artifactName": "BIBLIA-TAKATIFU-DESKTOP-${version}-${os}-${arch}.${ext}"
   }
 }
