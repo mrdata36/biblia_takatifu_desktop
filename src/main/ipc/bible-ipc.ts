@@ -7,7 +7,11 @@ import type {
   BookOption,
   ChaptersRequest,
   ChapterOption,
+  SaveStudyLessonRequest,
   SaveVerseAnnotationRequest,
+  StudyLesson as StudyLessonInfo,
+  StudyNote,
+  StudyVerseReference,
   TranslationOption,
   VerseAnnotation,
   VerseHighlightColor,
@@ -168,6 +172,133 @@ export function validateSaveVerseAnnotationRequest(
   };
 }
 
+export function validateSaveStudyLessonRequest(
+  value: unknown,
+): SaveStudyLessonRequest {
+  const request = validateExactKeys(value, [
+    "id",
+    "title",
+    "speaker",
+    "lessonDate",
+    "body",
+    "attachedVerses",
+  ]);
+  const id = validateOptionalLessonId(request.id);
+  if (
+    typeof request.title !== "string" ||
+    request.title.trim().length === 0 ||
+    request.title.length > 200
+  ) {
+    throw new BibleRequestError(
+      "INVALID_INPUT",
+      "Lesson title must be between 1 and 200 characters.",
+    );
+  }
+  if (
+    request.speaker !== null &&
+    (typeof request.speaker !== "string" || request.speaker.length > 120)
+  ) {
+    throw new BibleRequestError("INVALID_INPUT", "Lesson speaker is invalid.");
+  }
+  let lessonDate: string | null;
+  if (request.lessonDate === null) {
+    lessonDate = null;
+  } else if (isValidLessonDate(request.lessonDate)) {
+    lessonDate = request.lessonDate;
+  } else {
+    throw new BibleRequestError("INVALID_INPUT", "Lesson date is invalid.");
+  }
+  if (
+    typeof request.body !== "string" ||
+    request.body.length > 50_000
+  ) {
+    throw new BibleRequestError(
+      "INVALID_INPUT",
+      "Lesson body must be 50,000 characters or fewer.",
+    );
+  }
+  if (
+    !Array.isArray(request.attachedVerses) ||
+    request.attachedVerses.length > 200
+  ) {
+    throw new BibleRequestError(
+      "INVALID_INPUT",
+      "A lesson can have at most 200 attached verses.",
+    );
+  }
+
+  const attachedVerses = request.attachedVerses.map((reference) => {
+    const item = validateExactKeys(reference, [
+      "translationId",
+      "bookNumber",
+      "chapterNumber",
+      "verseNumber",
+    ]);
+    return {
+      ...validateVersesRequest({
+        translationId: item.translationId,
+        bookNumber: item.bookNumber,
+        chapterNumber: item.chapterNumber,
+      }),
+      verseNumber: validateVerseNumber(item.verseNumber),
+    };
+  });
+  const uniqueReferences = new Set(
+    attachedVerses.map(
+      ({ translationId, bookNumber, chapterNumber, verseNumber }) =>
+        `${translationId}:${bookNumber}:${chapterNumber}:${verseNumber}`,
+    ),
+  );
+  if (uniqueReferences.size !== attachedVerses.length) {
+    throw new BibleRequestError(
+      "INVALID_INPUT",
+      "A verse cannot be attached to a lesson more than once.",
+    );
+  }
+
+  return {
+    id,
+    title: request.title.trim(),
+    speaker:
+      typeof request.speaker === "string" && request.speaker.trim()
+        ? request.speaker.trim()
+        : null,
+    lessonDate,
+    body: request.body,
+    attachedVerses,
+  };
+}
+
+function validateOptionalLessonId(value: unknown): number | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+  throw new BibleRequestError("INVALID_INPUT", "Lesson identifier is invalid.");
+}
+
+function isValidLessonDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
+    return false;
+  }
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function validateVerseNumber(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > 200
+  ) {
+    throw new BibleRequestError("INVALID_INPUT", "Verse number is invalid.");
+  }
+  return value;
+}
+
 export function validateSearchRequest(value: unknown): BibleSearchRequest {
   const request = validateExactKeys(value, [
     "query",
@@ -324,6 +455,10 @@ export interface BibleReadHandlers {
   getVerses(input: unknown): VerseContent[];
   getVerseAnnotations(input: unknown): VerseAnnotation[];
   saveVerseAnnotation(input: unknown): VerseAnnotation | null;
+  listStudyNotes(...args: unknown[]): StudyNote[];
+  listStudyLessons(...args: unknown[]): StudyLessonInfo[];
+  saveStudyLesson(input: unknown): StudyLessonInfo;
+  deleteStudyLesson(input: unknown): null;
   searchVerses(input: unknown): BibleSearchPage;
 }
 
@@ -441,6 +576,76 @@ export function createBibleReadHandlers(
           }
         : null;
     },
+    listStudyNotes: (...args): StudyNote[] => {
+      validateNoArguments(args);
+      return repository.getAllStudyNotes().map((note) => ({
+        translationId: note.translation_id,
+        translationName: note.translation_name,
+        bookNumber: note.canonical_number,
+        bookNameEn: note.name_en,
+        bookNameSw: note.name_sw,
+        chapterNumber: note.chapter_number,
+        verseNumber: note.verse_number,
+        verseText: note.verse_text,
+        highlightColor: note.highlight_color,
+        note: note.note,
+        updatedAt: note.updated_at,
+      }));
+    },
+    listStudyLessons: (...args): StudyLessonInfo[] => {
+      validateNoArguments(args);
+      return repository.getStudyLessons();
+    },
+    saveStudyLesson: (input): StudyLessonInfo => {
+      const request = validateSaveStudyLessonRequest(input);
+      const verseIds: number[] = [];
+      for (const reference of request.attachedVerses) {
+        requireImportedTranslation(repository, reference.translationId);
+        const verse = repository.getVerse(
+          reference.translationId,
+          reference.bookNumber,
+          reference.chapterNumber,
+          reference.verseNumber,
+        );
+        if (!verse) {
+          throw new BibleRequestError(
+            "NOT_FOUND",
+            `Verse ${reference.bookNumber} ${reference.chapterNumber}:${reference.verseNumber} is not available.`,
+          );
+        }
+        verseIds.push(verse.id);
+      }
+
+      const id = repository.saveStudyLesson({
+        id: request.id,
+        title: request.title,
+        speaker: request.speaker,
+        lessonDate: request.lessonDate,
+        body: request.body,
+        verseIds,
+      });
+      if (id === null) {
+        throw new BibleRequestError("NOT_FOUND", "Lesson was not found.");
+      }
+      const saved = repository.getStudyLessons().find((lesson) => lesson.id === id);
+      if (!saved) {
+        throw new Error("Saved lesson could not be reloaded.");
+      }
+      return saved;
+    },
+    deleteStudyLesson: (input): null => {
+      if (
+        typeof input !== "number" ||
+        !Number.isSafeInteger(input) ||
+        input < 1
+      ) {
+        throw new BibleRequestError("INVALID_INPUT", "Lesson identifier is invalid.");
+      }
+      if (!repository.deleteStudyLesson(input)) {
+        throw new BibleRequestError("NOT_FOUND", "Lesson was not found.");
+      }
+      return null;
+    },
     searchVerses: (input): BibleSearchPage => {
       const request = validateSearchRequest(input);
       if (request.translationId !== null) {
@@ -518,6 +723,30 @@ export function registerBibleIpcHandlers(
     "bible:save-verse-annotation",
     isTrustedFrame,
     (input) => handlers.saveVerseAnnotation(input),
+  );
+  registerReadHandler(
+    ipcMain,
+    "bible:list-study-notes",
+    isTrustedFrame,
+    (...args) => handlers.listStudyNotes(...args),
+  );
+  registerReadHandler(
+    ipcMain,
+    "bible:list-study-lessons",
+    isTrustedFrame,
+    (...args) => handlers.listStudyLessons(...args),
+  );
+  registerReadHandler(
+    ipcMain,
+    "bible:save-study-lesson",
+    isTrustedFrame,
+    (input) => handlers.saveStudyLesson(input),
+  );
+  registerReadHandler(
+    ipcMain,
+    "bible:delete-study-lesson",
+    isTrustedFrame,
+    (input) => handlers.deleteStudyLesson(input),
   );
   registerReadHandler(
     ipcMain,

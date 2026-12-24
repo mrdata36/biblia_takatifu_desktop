@@ -6,6 +6,9 @@ import type {
   BibleSearchResult,
   BookRow,
   ChapterRow,
+  StudyLesson,
+  StudyLessonWrite,
+  StudyNoteRow,
   TranslationCounts,
   TranslationRow,
   VerseAnnotationRow,
@@ -149,6 +152,165 @@ export class BibleRepository {
          WHERE a.verse_id = ?`,
       )
       .get(verseId) as VerseAnnotationRow;
+  }
+
+  getAllStudyNotes(): StudyNoteRow[] {
+    return this.database
+      .prepare(
+        `SELECT a.verse_id, v.verse_number, a.highlight_color, a.note,
+                a.updated_at, t.id AS translation_id, t.name AS translation_name,
+                b.canonical_number, b.name_en, b.name_sw,
+                c.chapter_number, v.text AS verse_text
+         FROM verse_annotations a
+         JOIN verses v ON v.id = a.verse_id
+         JOIN chapters c ON c.id = v.chapter_id
+         JOIN translation_books tb
+           ON tb.translation_id = c.translation_id AND tb.book_id = c.book_id
+         JOIN translations t ON t.id = tb.translation_id
+         JOIN books b ON b.id = tb.book_id
+         ORDER BY a.updated_at DESC, t.name COLLATE NOCASE,
+                  b.canonical_number, c.chapter_number, v.verse_number`,
+      )
+      .all() as StudyNoteRow[];
+  }
+
+  getStudyLessons(): StudyLesson[] {
+    interface StudyLessonResultRow {
+      id: number;
+      title: string;
+      speaker: string | null;
+      lesson_date: string | null;
+      body: string;
+      updated_at: string;
+      translation_id: string | null;
+      translation_name: string | null;
+      canonical_number: number | null;
+      name_en: string | null;
+      name_sw: string | null;
+      chapter_number: number | null;
+      verse_number: number | null;
+      verse_text: string | null;
+    }
+
+    const rows = this.database
+      .prepare(
+        `SELECT l.id, l.title, l.speaker, l.lesson_date, l.body, l.updated_at,
+                t.id AS translation_id, t.name AS translation_name,
+                b.canonical_number, b.name_en, b.name_sw,
+                c.chapter_number, v.verse_number, v.text AS verse_text
+         FROM study_lessons l
+         LEFT JOIN study_lesson_verses lv ON lv.lesson_id = l.id
+         LEFT JOIN verses v ON v.id = lv.verse_id
+         LEFT JOIN chapters c ON c.id = v.chapter_id
+         LEFT JOIN translation_books tb
+           ON tb.translation_id = c.translation_id AND tb.book_id = c.book_id
+         LEFT JOIN translations t ON t.id = tb.translation_id
+         LEFT JOIN books b ON b.id = tb.book_id
+         ORDER BY l.updated_at DESC, l.id DESC, lv.position`,
+      )
+      .all() as StudyLessonResultRow[];
+    const lessons = new Map<number, StudyLesson>();
+
+    for (const row of rows) {
+      let lesson = lessons.get(row.id);
+      if (!lesson) {
+        lesson = {
+          id: row.id,
+          title: row.title,
+          speaker: row.speaker,
+          lessonDate: row.lesson_date,
+          body: row.body,
+          updatedAt: row.updated_at,
+          attachedVerses: [],
+        };
+        lessons.set(row.id, lesson);
+      }
+      if (
+        row.translation_id !== null &&
+        row.translation_name !== null &&
+        row.canonical_number !== null &&
+        row.name_en !== null &&
+        row.name_sw !== null &&
+        row.chapter_number !== null &&
+        row.verse_number !== null &&
+        row.verse_text !== null
+      ) {
+        lesson.attachedVerses.push({
+          translationId: row.translation_id,
+          translationName: row.translation_name,
+          bookNumber: row.canonical_number,
+          bookNameEn: row.name_en,
+          bookNameSw: row.name_sw,
+          chapterNumber: row.chapter_number,
+          verseNumber: row.verse_number,
+          text: row.verse_text,
+        });
+      }
+    }
+    return [...lessons.values()];
+  }
+
+  saveStudyLesson(lesson: StudyLessonWrite): number | null {
+    const now = new Date().toISOString();
+    const persist = this.database.transaction(() => {
+      let lessonId = lesson.id;
+      if (lessonId === null) {
+        const inserted = this.database
+          .prepare(
+            `INSERT INTO study_lessons
+               (title, speaker, lesson_date, body, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            lesson.title,
+            lesson.speaker,
+            lesson.lessonDate,
+            lesson.body,
+            now,
+            now,
+          );
+        lessonId = Number(inserted.lastInsertRowid);
+      } else {
+        const updated = this.database
+          .prepare(
+            `UPDATE study_lessons
+             SET title = ?, speaker = ?, lesson_date = ?, body = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            lesson.title,
+            lesson.speaker,
+            lesson.lessonDate,
+            lesson.body,
+            now,
+            lessonId,
+          );
+        if (updated.changes === 0) {
+          return null;
+        }
+        this.database
+          .prepare("DELETE FROM study_lesson_verses WHERE lesson_id = ?")
+          .run(lessonId);
+      }
+
+      const insertVerse = this.database.prepare(
+        `INSERT INTO study_lesson_verses (lesson_id, verse_id, position)
+         VALUES (?, ?, ?)`,
+      );
+      lesson.verseIds.forEach((verseId, position) => {
+        insertVerse.run(lessonId, verseId, position);
+      });
+      return lessonId;
+    });
+    return persist();
+  }
+
+  deleteStudyLesson(lessonId: number): boolean {
+    return (
+      this.database
+        .prepare("DELETE FROM study_lessons WHERE id = ?")
+        .run(lessonId).changes > 0
+    );
   }
 
   getCounts(translationId: string): TranslationCounts {

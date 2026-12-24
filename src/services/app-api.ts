@@ -1,3 +1,8 @@
+import type {
+  LicensePlanId,
+  LicenseStatus,
+} from "./license-domain";
+
 export interface AppInfo {
   name: string;
   platform: NodeJS.Platform;
@@ -5,6 +10,43 @@ export interface AppInfo {
 }
 
 export type ContactMethod = "email" | "phone";
+
+export interface LicenseStatusInfo {
+  status: LicenseStatus;
+  deviceCode: string;
+  trialStartedAt: number;
+  remainingTrialMs: number;
+  plan: LicensePlanId | null;
+  maxDevices: number | null;
+  tokenMasked: string | null;
+  expiresAt: number | null;
+  lastVerifiedAt: number | null;
+  blockedReason: string | null;
+  checkoutConfigured: boolean;
+}
+
+export type LicenseErrorCode =
+  | "INVALID_INPUT"
+  | "NOT_CONFIGURED"
+  | "NETWORK_ERROR"
+  | "LICENSE_INVALID"
+  | "FORBIDDEN"
+  | "CLIPBOARD_ERROR"
+  | "STORAGE_ERROR";
+
+export type LicenseApiResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { code: LicenseErrorCode; message: string } };
+
+export interface LicenseApi {
+  getStatus(): Promise<LicenseApiResult<LicenseStatusInfo>>;
+  activate(token: string): Promise<LicenseApiResult<LicenseStatusInfo>>;
+  copyDeviceId(): Promise<LicenseApiResult<null>>;
+  refresh(): Promise<LicenseApiResult<LicenseStatusInfo>>;
+  openCheckout(
+    plan?: LicensePlanId,
+  ): Promise<LicenseApiResult<null>>;
+}
 
 export interface TranslationOption {
   id: string;
@@ -44,6 +86,58 @@ export interface SaveVerseAnnotationRequest extends VersesRequest {
   highlightColor: VerseHighlightColor | null;
   note: string | null;
 }
+
+export interface StudyNote {
+  translationId: string;
+  translationName: string;
+  bookNumber: number;
+  bookNameEn: string;
+  bookNameSw: string;
+  chapterNumber: number;
+  verseNumber: number;
+  verseText: string;
+  highlightColor: VerseHighlightColor | null;
+  note: string | null;
+  updatedAt: string;
+}
+
+export interface StudyVerseReference extends VersesRequest {
+  verseNumber: number;
+}
+
+export interface StudyLesson {
+  id: number;
+  title: string;
+  speaker: string | null;
+  lessonDate: string | null;
+  body: string;
+  updatedAt: string;
+  attachedVerses: Array<StudyVerseReference & {
+    translationName: string;
+    bookNameEn: string;
+    bookNameSw: string;
+    text: string;
+  }>;
+}
+
+export interface SaveStudyLessonRequest {
+  id: number | null;
+  title: string;
+  speaker: string | null;
+  lessonDate: string | null;
+  body: string;
+  attachedVerses: StudyVerseReference[];
+}
+
+export type ClipboardApiResult =
+  | { ok: true }
+  | {
+      ok: false;
+      error: {
+        code: "INVALID_INPUT" | "FORBIDDEN" | "CLIPBOARD_ERROR";
+        message: string;
+      };
+    };
 
 export interface BibleSearchRequest {
   query: string;
@@ -107,9 +201,17 @@ export interface BibleDesktopApi {
   saveVerseAnnotation(
     request: SaveVerseAnnotationRequest,
   ): Promise<BibleApiResult<VerseAnnotation | null>>;
+  listStudyNotes(): Promise<BibleApiResult<StudyNote[]>>;
+  listStudyLessons(): Promise<BibleApiResult<StudyLesson[]>>;
+  saveStudyLesson(
+    request: SaveStudyLessonRequest,
+  ): Promise<BibleApiResult<StudyLesson>>;
+  deleteStudyLesson(id: number): Promise<BibleApiResult<null>>;
+  copyText(text: string): Promise<ClipboardApiResult>;
   searchVerses(
     request: BibleSearchRequest,
   ): Promise<BibleApiResult<BibleSearchPage>>;
+  license: LicenseApi;
   contact: {
     open(method: ContactMethod): Promise<WindowControlResult>;
   };

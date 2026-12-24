@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, session, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { BibleImportService } from "./database/bible-import-service";
@@ -10,19 +10,38 @@ import { registerBibleIpcHandlers, isTrustedRendererUrl } from "./ipc/bible-ipc"
 import { registerWindowIpcHandlers } from "./ipc/window-ipc";
 import { PresentationWindowIpc } from "./ipc/presentation-window-ipc";
 import { registerContactIpcHandler } from "./ipc/contact-ipc";
+import { registerClipboardIpcHandler } from "./ipc/clipboard-ipc";
+import { registerLicenseIpcHandlers } from "./ipc/license-ipc";
+import { getDeviceIdentity } from "./licensing/device-id";
+import { getLicenseConfig, LicenseService } from "./licensing/license-service";
+import { LicenseStore } from "./licensing/license-store";
 import { pathToFileURL } from "node:url";
 
 const isDevelopment = !app.isPackaged;
+const SPLASH_MINIMUM_DURATION_MS = 5_000;
 const allowedIpcChannels = new Set(["app:get-info"]);
 let bibleDatabase: BibleDatabase | undefined;
+let licenseService: LicenseService | undefined;
 let mainWindow: BrowserWindow | null = null;
 let splashWindow: BrowserWindow | null = null;
+let splashShownAt: number | null = null;
 
 function isTrustedRendererFrame(frame: Electron.WebFrameMain): boolean {
   return isTrustedRendererUrl(
     frame.url,
     isDevelopment,
     pathToFileURL(path.join(__dirname, "../renderer/index.html")).href,
+  );
+}
+
+function canUseLicensedFeatures(event: Electron.IpcMainInvokeEvent): boolean {
+  if (!event.senderFrame || !isTrustedRendererFrame(event.senderFrame)) {
+    return false;
+  }
+  const result = licenseService?.getStatus();
+  return (
+    result?.ok === true &&
+    (result.data.status === "trial" || result.data.status === "active")
   );
 }
 
@@ -102,12 +121,42 @@ function createBrowserWindow(view: "controller" | "presentation"): BrowserWindow
 function createWindow(): void {
   const window = createBrowserWindow("controller");
   mainWindow = window;
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => showMainWindowAfterSplash(window));
   window.once("closed", () => {
     if (mainWindow === window) {
       mainWindow = null;
     }
   });
+}
+
+function showMainWindowAfterSplash(window: BrowserWindow): void {
+  const revealMainWindow = () => {
+    if (window.isDestroyed()) {
+      return;
+    }
+    window.show();
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.close();
+    }
+  };
+  const splash = splashWindow;
+  if (!splash || splash.isDestroyed()) {
+    revealMainWindow();
+    return;
+  }
+  if (splashShownAt === null) {
+    splash.once("ready-to-show", () => showMainWindowAfterSplash(window));
+    return;
+  }
+  const remainingDuration = Math.max(
+    0,
+    SPLASH_MINIMUM_DURATION_MS - (Date.now() - splashShownAt),
+  );
+  if (remainingDuration === 0) {
+    revealMainWindow();
+  } else {
+    setTimeout(revealMainWindow, remainingDuration);
+  }
 }
 
 function createPresentationWindow(): BrowserWindow {
@@ -149,7 +198,10 @@ function createSplashWindow(): BrowserWindow {
       event.preventDefault();
     }
   });
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => {
+    splashShownAt = Date.now();
+    window.show();
+  });
   window.once("closed", () => {
     if (splashWindow === window) {
       splashWindow = null;
@@ -188,6 +240,13 @@ app.whenReady().then(async () => {
     bibleDatabase = openBibleDatabase(
       getDatabaseFilePath(app.getPath("userData")),
     );
+    licenseService = new LicenseService(
+      new LicenseStore(bibleDatabase),
+      getDeviceIdentity(),
+      getLicenseConfig(),
+      { openExternal: (url) => shell.openExternal(url) },
+    );
+    await licenseService.initialize();
 
     const sourceDirectory = isDevelopment
       ? path.resolve(app.getAppPath(), "..", "bible-data")
@@ -266,13 +325,30 @@ app.whenReady().then(async () => {
         event.senderFrame && isTrustedRendererFrame(event.senderFrame),
       ),
   );
-  const presentationWindowIpc = new PresentationWindowIpc(
-    () => mainWindow,
-    createPresentationWindow,
+  registerClipboardIpcHandler(
+    ipcMain,
     (event) =>
       Boolean(
         event.senderFrame && isTrustedRendererFrame(event.senderFrame),
       ),
+    (text) => clipboard.writeText(text),
+  );
+  if (licenseService) {
+    registerLicenseIpcHandlers(
+      ipcMain,
+      licenseService,
+      (event) =>
+        Boolean(
+          event.senderFrame && isTrustedRendererFrame(event.senderFrame),
+        ),
+      (text: string) => clipboard.writeText(text),
+    );
+  }
+  const presentationWindowIpc = new PresentationWindowIpc(
+    () => mainWindow,
+    createPresentationWindow,
+    (event) =>
+      canUseLicensedFeatures(event),
   );
   presentationWindowIpc.register(ipcMain);
 
@@ -281,13 +357,16 @@ app.whenReady().then(async () => {
       ipcMain,
       bibleDatabase,
       (event) =>
-        Boolean(
-          event.senderFrame &&
-            isTrustedRendererFrame(event.senderFrame),
-        ),
+        canUseLicensedFeatures(event),
     );
   }
 
   createWindow();
-  mainWindow?.once("ready-to-show", () => splashWindow?.close());
+  if (licenseService) {
+    void licenseService.verifyOnline().then((result) => {
+      if (!result.ok && result.error.code !== "NETWORK_ERROR") {
+        console.warn("Online license check failed:", result.error.message);
+      }
+    });
+  }
 });

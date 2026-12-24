@@ -5,12 +5,14 @@ import type {
   BibleSearchRequest,
   ChaptersRequest,
   ContactMethod,
+  LicenseApi,
   PresentationCommand,
   PresentationTarget,
   PresentationTargetUpdate,
   SaveVerseAnnotationRequest,
   VersesRequest,
 } from "../services/app-api";
+import type { LicensePlanId } from "../services/license-domain";
 
 function isPresentationTargetUpdate(
   value: unknown,
@@ -78,8 +80,26 @@ const api: BibleDesktopApi = {
     ipcRenderer.invoke("bible:get-verse-annotations", request),
   saveVerseAnnotation: (request: SaveVerseAnnotationRequest) =>
     ipcRenderer.invoke("bible:save-verse-annotation", request),
+  listStudyNotes: () => ipcRenderer.invoke("bible:list-study-notes"),
+  listStudyLessons: () => ipcRenderer.invoke("bible:list-study-lessons"),
+  saveStudyLesson: (request) =>
+    ipcRenderer.invoke("bible:save-study-lesson", request),
+  deleteStudyLesson: (id) =>
+    ipcRenderer.invoke("bible:delete-study-lesson", id),
+  copyText: (text) => ipcRenderer.invoke("app:copy-text", text),
   searchVerses: (request: BibleSearchRequest) =>
     ipcRenderer.invoke("bible:search-verses", request),
+  license: {
+    getStatus: () => ipcRenderer.invoke("license:get-status"),
+    activate: (token: string) =>
+      ipcRenderer.invoke("license:activate", token),
+    copyDeviceId: () => ipcRenderer.invoke("license:copy-device-id"),
+    refresh: () => ipcRenderer.invoke("license:refresh"),
+    openCheckout: (plan?: LicensePlanId) =>
+      plan === undefined
+        ? ipcRenderer.invoke("license:open-checkout")
+        : ipcRenderer.invoke("license:open-checkout", plan),
+  } satisfies LicenseApi,
   contact: {
     open: (method: ContactMethod) =>
       ipcRenderer.invoke("app:open-contact", method),

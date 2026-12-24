@@ -14,8 +14,10 @@ export type TitleBarAction =
   | "toggle-bookmark"
   | "toggle-notes"
   | "toggle-theme"
+  | "notes-library"
   | "previous-chapter"
   | "next-chapter"
+  | "license"
   | "about";
 
 export interface QuickJumpSuggestion {
@@ -66,6 +68,7 @@ const MENU_GROUPS: Array<{ label: string; entries: MenuEntry[] }> = [
         shortcut: "Ctrl+B",
       },
       { label: "Toggle Notes panel", action: "toggle-notes" },
+      { label: "Notes & Masomo", action: "notes-library" },
       { label: "Toggle light / dark theme", action: "toggle-theme" },
     ],
   },
@@ -80,6 +83,7 @@ const MENU_GROUPS: Array<{ label: string; entries: MenuEntry[] }> = [
   {
     label: "Help",
     entries: [
+      { label: "Leseni / License", action: "license" },
       { label: "About Biblia Takatifu", action: "about" },
       { label: "Focus search", shortcut: "Ctrl+K", kind: "info" },
       { label: "Presentation mode", shortcut: "Ctrl+P", kind: "info" },
@@ -89,7 +93,7 @@ const MENU_GROUPS: Array<{ label: string; entries: MenuEntry[] }> = [
 ];
 
 interface AppTitleBarProps {
-  activeSection: "reader" | "search";
+  activeSection: "reader" | "search" | "library";
   focusRequest: number;
   isSidebarVisible: boolean;
   isDarkTheme: boolean;
@@ -224,9 +228,12 @@ export default function AppTitleBar({
         >
           <span aria-hidden="true">☰</span>
         </button>
-        <span className="titlebar-app-mark" aria-hidden="true">
-          <span />
-        </span>
+        <img
+          className="titlebar-app-mark"
+          src="./app-icon.png"
+          alt=""
+          aria-hidden="true"
+        />
         <span className="titlebar-brand-name">Biblia Takatifu</span>
         <div className="titlebar-menu-wrap">
           <button

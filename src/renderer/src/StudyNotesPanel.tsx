@@ -1,7 +1,9 @@
+import { useState } from "react";
 import type {
   VerseAnnotation,
   VerseHighlightColor,
 } from "../../services/app-api";
+import type { PrintableDocumentData } from "./PrintableDocument";
 
 const HIGHLIGHT_OPTIONS: ReadonlyArray<{
   color: VerseHighlightColor;
@@ -17,6 +19,8 @@ interface StudyNotesPanelProps {
   bookName: string;
   chapterNumber: number | null;
   selectedVerseNumber: number | null;
+  verseText: string | null;
+  translationName: string;
   annotations: VerseAnnotation[];
   noteDraft: string;
   highlightColor: VerseHighlightColor | null;
@@ -28,12 +32,15 @@ interface StudyNotesPanelProps {
   onHighlightColorChange(color: VerseHighlightColor | null): void;
   onSave(): void;
   onClearNote(): void;
+  onPrint(document: PrintableDocumentData): void;
 }
 
 export default function StudyNotesPanel({
   bookName,
   chapterNumber,
   selectedVerseNumber,
+  verseText,
+  translationName,
   annotations,
   noteDraft,
   highlightColor,
@@ -45,12 +52,58 @@ export default function StudyNotesPanel({
   onHighlightColorChange,
   onSave,
   onClearNote,
+  onPrint,
 }: StudyNotesPanelProps) {
+  const [copyMessage, setCopyMessage] = useState<string | null>(null);
   const selectedAnnotation = annotations.find(
     (annotation) => annotation.verseNumber === selectedVerseNumber,
   );
   const chapterReference =
     chapterNumber === null ? "" : `${bookName} ${chapterNumber}`;
+  const verseReference =
+    selectedVerseNumber === null
+      ? ""
+      : `${chapterReference}:${selectedVerseNumber}`;
+
+  async function copyForPowerPoint() {
+    if (selectedVerseNumber === null || !verseText) {
+      return;
+    }
+    setCopyMessage(null);
+    const text = [
+      verseReference,
+      verseText,
+      noteDraft.trim() ? `Note:\n${noteDraft.trim()}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    try {
+      const result = await window.bibleDesktop.copyText(text);
+      setCopyMessage(
+        result.ok
+          ? "Mstari na note vimenakiliwa."
+          : result.error.message,
+      );
+    } catch {
+      setCopyMessage("Maandishi hayakuweza kunakiliwa.");
+    }
+  }
+
+  function printNote() {
+    if (selectedVerseNumber === null || !verseText) {
+      return;
+    }
+    onPrint({
+      title: verseReference,
+      metadata: [translationName],
+      sections: [
+        { heading: "Mstari", content: verseText },
+        ...(noteDraft.trim()
+          ? [{ heading: "Note", content: noteDraft.trim() }]
+          : []),
+      ],
+    });
+  }
 
   return (
     <aside className="study-panel" aria-label="Study and notes panel">
@@ -144,6 +197,25 @@ export default function StudyNotesPanel({
               Clear note
             </button>
           </div>
+          <div className="study-export-actions">
+            <button
+              type="button"
+              onClick={() => void copyForPowerPoint()}
+              disabled={selectedVerseNumber === null || !verseText}
+            >
+              Copy kwa PPT
+            </button>
+            <button
+              type="button"
+              onClick={printNote}
+              disabled={selectedVerseNumber === null || !verseText}
+            >
+              Print / PDF
+            </button>
+          </div>
+          {copyMessage ? (
+            <p className="study-copy-message" role="status">{copyMessage}</p>
+          ) : null}
           {error ? (
             <p className="study-panel-error" role="alert">
               {error}

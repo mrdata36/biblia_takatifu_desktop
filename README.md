@@ -55,6 +55,13 @@ The Books sidebar also provides recent reading/presentation history and
 bookmarks. History, bookmarks, and the shared Read/Present font scale are
 stored in the app's local storage on this device.
 
+Highlights and verse notes are stored in the local SQLite database. Open
+**Notes & Masomo** from the application menu to search/filter saved notes and
+highlights or create lessons with speaker/date details, study points, and
+attached verses (for example, `Marko 7:25-29`). Lesson and verse-note views
+support plain-text copying for PowerPoint and a print dialog that can save to
+PDF. No study data is sent online.
+
 The Help menu includes About, with the supplied email and phone contact
 actions.
 

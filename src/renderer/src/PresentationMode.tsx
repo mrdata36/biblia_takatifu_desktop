@@ -146,9 +146,12 @@ export default function PresentationMode({
     >
       <header className="presentation-toolbar">
         <div className="presentation-brand">
-          <span className="presentation-brand-mark" aria-hidden="true">
-            ✦
-          </span>
+          <img
+            className="presentation-brand-mark"
+            src="./app-icon.png"
+            alt=""
+            aria-hidden="true"
+          />
           <span className="presentation-brand-name">BIBLIA TAKATIFU</span>
           <span className="presentation-brand-divider" aria-hidden="true" />
           <span className="presentation-brand-section">Presentation</span>

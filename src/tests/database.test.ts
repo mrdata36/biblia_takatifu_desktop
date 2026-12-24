@@ -17,6 +17,7 @@ import {
   createBibleReadHandlers,
   isTrustedRendererUrl,
   validateChaptersRequest,
+  validateSaveStudyLessonRequest,
   validateSaveVerseAnnotationRequest,
   validateSearchRequest,
   validateTranslationId,
@@ -45,7 +46,23 @@ test("database is created, seeded, and migrated", async () => {
   await withTemporaryDatabase((filePath) => {
     const database = openBibleDatabase(filePath);
     try {
-      assert.equal(getSchemaVersion(database), 3);
+      assert.equal(getSchemaVersion(database), 6);
+      assert.equal(
+        database
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'app_license'",
+          )
+          .get() !== undefined,
+        true,
+      );
+      assert.equal(
+        database
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'study_lessons'",
+          )
+          .get() !== undefined,
+        true,
+      );
       assert.equal(
         (database.prepare("SELECT COUNT(*) AS count FROM books").get() as { count: number })
           .count,
@@ -204,6 +221,96 @@ test("repository reading, search, translation separation, and missing verses", a
         }),
         [],
       );
+      readHandlers.saveVerseAnnotation({
+        translationId: suv,
+        bookNumber: 1,
+        chapterNumber: 1,
+        verseNumber: 2,
+        note: "Creation begins.",
+        highlightColor: "pink",
+      });
+      const libraryNote = readHandlers
+        .listStudyNotes()
+        .find((note) => note.verseNumber === 2);
+      assert.deepEqual(
+        libraryNote
+          ? {
+              reference: `${libraryNote.bookNameSw} ${libraryNote.chapterNumber}:${libraryNote.verseNumber}`,
+              highlightColor: libraryNote.highlightColor,
+              note: libraryNote.note,
+              verseText: libraryNote.verseText,
+            }
+          : null,
+        {
+          reference: "Mwanzo 1:2",
+          highlightColor: "pink",
+          note: "Creation begins.",
+          verseText: repository.getVerse(suv, 1, 1, 2)?.text,
+        },
+      );
+
+      const lesson = readHandlers.saveStudyLesson({
+        id: null,
+        title: "Mwanzo wa uumbaji",
+        speaker: "Mchungaji",
+        lessonDate: "2026-12-20",
+        body: "1. Mungu aliumba.\n2. Neno lake lina mamlaka.",
+        attachedVerses: [
+          {
+            translationId: suv,
+            bookNumber: 1,
+            chapterNumber: 1,
+            verseNumber: 1,
+          },
+          {
+            translationId: suv,
+            bookNumber: 1,
+            chapterNumber: 1,
+            verseNumber: 2,
+          },
+        ],
+      });
+      assert.equal(lesson.attachedVerses.length, 2);
+      assert.equal(lesson.attachedVerses[0].text, repository.getVerse(suv, 1, 1, 1)?.text);
+      assert.equal(readHandlers.listStudyLessons()[0].title, lesson.title);
+      const updatedLesson = readHandlers.saveStudyLesson({
+        id: lesson.id,
+        title: "Mwanzo wa maisha",
+        speaker: null,
+        lessonDate: null,
+        body: "Mabadiliko ya somo.",
+        attachedVerses: [
+          {
+            translationId: kjv,
+            bookNumber: 43,
+            chapterNumber: 7,
+            verseNumber: 53,
+          },
+        ],
+      });
+      assert.equal(updatedLesson.title, "Mwanzo wa maisha");
+      assert.equal(updatedLesson.attachedVerses[0].translationId, kjv);
+      assert.equal(readHandlers.deleteStudyLesson(lesson.id), null);
+      assert.deepEqual(readHandlers.listStudyLessons(), []);
+      assert.throws(
+        () =>
+          readHandlers.saveStudyLesson({
+            id: null,
+            title: "Invalid reference",
+            speaker: null,
+            lessonDate: null,
+            body: "",
+            attachedVerses: [
+              {
+                translationId: kjv,
+                bookNumber: 64,
+                chapterNumber: 1,
+                verseNumber: 15,
+              },
+            ],
+          }),
+        /not available/,
+      );
 
       const savedNote = readHandlers.saveVerseAnnotation({
         translationId: suv,
@@ -227,12 +334,18 @@ test("repository reading, search, translation separation, and missing verses", a
         null,
       );
       assert.deepEqual(
-        readHandlers.getVerseAnnotations({
-          translationId: suv,
-          bookNumber: 1,
-          chapterNumber: 1,
-        }),
-        [],
+        readHandlers
+          .getVerseAnnotations({
+            translationId: suv,
+            bookNumber: 1,
+            chapterNumber: 1,
+          })
+          .map(({ verseNumber, highlightColor, note }) => ({
+            verseNumber,
+            highlightColor,
+            note,
+          })),
+        [{ verseNumber: 2, highlightColor: "pink", note: "Creation begins." }],
       );
       assert.throws(
         () =>
@@ -559,6 +672,44 @@ test("verse annotation IPC validation rejects invalid references and content", (
         unexpected: true,
       }),
     BibleRequestError,
+  );
+});
+
+test("study lesson IPC validation rejects malformed dates and duplicate verses", () => {
+  const validLesson = {
+    id: null,
+    title: "Lesson",
+    speaker: null,
+    lessonDate: "2026-12-20",
+    body: "Points",
+    attachedVerses: [
+      {
+        translationId: "swahilisuvbible",
+        bookNumber: 41,
+        chapterNumber: 7,
+        verseNumber: 25,
+      },
+    ],
+  };
+  assert.equal(validateSaveStudyLessonRequest(validLesson).title, "Lesson");
+  assert.throws(
+    () =>
+      validateSaveStudyLessonRequest({
+        ...validLesson,
+        lessonDate: "2026-99-99",
+      }),
+    /date is invalid/,
+  );
+  assert.throws(
+    () =>
+      validateSaveStudyLessonRequest({
+        ...validLesson,
+        attachedVerses: [
+          ...validLesson.attachedVerses,
+          ...validLesson.attachedVerses,
+        ],
+      }),
+    /more than once/,
   );
 });
 

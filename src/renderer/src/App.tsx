@@ -5,8 +5,10 @@ import type {
   BookOption,
   ChapterOption,
   ContactMethod,
+  LicenseStatusInfo,
   PresentationCommand,
   PresentationTarget,
+  StudyVerseReference,
   TranslationOption,
   VerseAnnotation,
   VerseContent,
@@ -14,18 +16,26 @@ import type {
 } from "../../services/app-api";
 import AppTitleBar from "./AppTitleBar";
 import AboutDialog from "./AboutDialog";
+import LicenseGate from "./LicenseGate";
 import type { TitleBarAction } from "./AppTitleBar";
 import type { QuickJumpSuggestion } from "./AppTitleBar";
 import SearchPanel from "./SearchPanel";
+import NotesLessonsLibrary from "./NotesLessonsLibrary";
+import PrintableDocument from "./PrintableDocument";
+import type { PrintableDocumentData } from "./PrintableDocument";
 import StudyNotesPanel from "./StudyNotesPanel";
 import { getReaderDestination } from "./search-navigation";
 import { parseScriptureReference } from "./scripture-jump";
 import { selectDefaultTranslationId } from "./translation-selection";
+import type { LicensePlanId } from "../../services/license-domain";
 import {
   adjustScriptureFontScale,
+  adjustPresentationFontSize,
   DEFAULT_PRESENTATION_BACKGROUND,
   getPresentationStartIndex,
   getPresentationMove,
+  PRESENTATION_FONT_SIZE_MAX,
+  PRESENTATION_FONT_SIZE_MIN,
   resolvePresentationShortcut,
   SCRIPTURE_FONT_SCALE_MAX,
   SCRIPTURE_FONT_SCALE_MIN,
@@ -40,12 +50,13 @@ import {
   STUDY_BOOKMARKS_STORAGE_KEY,
   STUDY_FONT_SCALE_STORAGE_KEY,
   STUDY_HISTORY_STORAGE_KEY,
+  PRESENTATION_FONT_SIZE_STORAGE_KEY,
   toggleStudyBookmark,
 } from "./study-state";
 import type { StudyPassage } from "./study-state";
 
 type Theme = "light" | "dark";
-type ActiveSection = "reader" | "search";
+type ActiveSection = "reader" | "search" | "library";
 type SidebarTab = "books" | "history" | "bookmarks";
 type QuickJumpMode = "reader" | "presentation";
 
@@ -88,6 +99,22 @@ function getSavedFontScale(): number {
     : 1;
 }
 
+function getSavedPresentationFontSize(): number {
+  const savedSize = window.localStorage.getItem(
+    PRESENTATION_FONT_SIZE_STORAGE_KEY,
+  );
+  if (savedSize === null) {
+    return 64;
+  }
+  const parsedSize = Number(savedSize);
+  return Number.isFinite(parsedSize)
+    ? Math.min(
+        PRESENTATION_FONT_SIZE_MAX,
+        Math.max(PRESENTATION_FONT_SIZE_MIN, Math.round(parsedSize)),
+      )
+    : 64;
+}
+
 function displayBookName(book: BookOption, language?: "sw" | "en"): string {
   return language === "sw" ? book.nameSw : book.nameEn;
 }
@@ -111,6 +138,9 @@ export default function App() {
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("books");
   const [fontScale, setFontScale] = useState(getSavedFontScale);
+  const [presentationFontSize, setPresentationFontSize] = useState(
+    getSavedPresentationFontSize,
+  );
   const [isCompareMode, setIsCompareMode] = useState(false);
   const [compareTranslationId, setCompareTranslationId] = useState("");
   const [compareVerses, setCompareVerses] = useState<VerseContent[]>([]);
@@ -129,6 +159,14 @@ export default function App() {
   );
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [aboutError, setAboutError] = useState<string | null>(null);
+  const [printDocument, setPrintDocument] =
+    useState<PrintableDocumentData | null>(null);
+  const [licenseStatus, setLicenseStatus] =
+    useState<LicenseStatusInfo | null>(null);
+  const [isLicenseReady, setIsLicenseReady] = useState(false);
+  const [licenseError, setLicenseError] = useState<string | null>(null);
+  const [licenseNotice, setLicenseNotice] = useState<string | null>(null);
+  const [isLicenseManagerOpen, setIsLicenseManagerOpen] = useState(false);
   const [isPresentation, setIsPresentation] = useState(false);
   const [presentationVerseIndex, setPresentationVerseIndex] = useState(0);
   const [presentationBackground, setPresentationBackground] =
@@ -178,8 +216,66 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    if (!printDocument) {
+      return;
+    }
+    const timer = window.setTimeout(() => window.print(), 80);
+    const clearPrintDocument = () => setPrintDocument(null);
+    window.addEventListener("afterprint", clearPrintDocument, { once: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("afterprint", clearPrintDocument);
+    };
+  }, [printDocument]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadLicense() {
+      try {
+        const status = await window.bibleDesktop.license.getStatus();
+        if (!active) {
+          return;
+        }
+        if (!status.ok) {
+          setLicenseError(status.error.message);
+          setIsLicenseReady(true);
+          return;
+        }
+        setLicenseStatus(status.data);
+        setIsLicenseReady(true);
+        const refreshed = await window.bibleDesktop.license.refresh();
+        if (!active) {
+          return;
+        }
+        if (refreshed.ok) {
+          setLicenseStatus(refreshed.data);
+        } else if (refreshed.error.code !== "NETWORK_ERROR") {
+          setLicenseError(refreshed.error.message);
+        }
+      } catch {
+        if (active) {
+          setLicenseError("Hali ya leseni haikuweza kusomwa.");
+          setIsLicenseReady(true);
+        }
+      }
+    }
+
+    void loadLicense();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     window.localStorage.setItem(STUDY_FONT_SCALE_STORAGE_KEY, String(fontScale));
   }, [fontScale]);
+
+  useEffect(() => {
+    window.localStorage.setItem(
+      PRESENTATION_FONT_SIZE_STORAGE_KEY,
+      String(presentationFontSize),
+    );
+  }, [presentationFontSize]);
 
   useEffect(() => {
     window.localStorage.setItem(
@@ -194,6 +290,77 @@ export default function App() {
       JSON.stringify(bookmarks),
     );
   }, [bookmarks]);
+
+  useEffect(() => {
+    if (!licenseStatus || licenseStatus.status !== "trial") {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void window.bibleDesktop.license.getStatus().then((result) => {
+        if (result.ok) {
+          setLicenseStatus(result.data);
+        } else {
+          setLicenseError(result.error.message);
+        }
+      }).catch(() => {
+        setLicenseError("Hali ya leseni haikuweza kusasishwa.");
+      });
+    }, Math.max(0, licenseStatus.remainingTrialMs) + 25);
+    return () => window.clearTimeout(timer);
+  }, [
+    licenseStatus?.remainingTrialMs,
+    licenseStatus?.status,
+    licenseStatus?.trialStartedAt,
+  ]);
+
+  useEffect(() => {
+    if (
+      !licenseStatus ||
+      (licenseStatus.status !== "trial" &&
+        licenseStatus.status !== "active")
+    ) {
+      return;
+    }
+
+    let active = true;
+    async function refreshLicense() {
+      try {
+        const result = await window.bibleDesktop.license.refresh();
+        if (!active) {
+          return;
+        }
+        if (result.ok) {
+          setLicenseStatus(result.data);
+          setLicenseError(null);
+        } else {
+          const localStatus = await window.bibleDesktop.license.getStatus();
+          if (!active) {
+            return;
+          }
+          if (localStatus.ok) {
+            setLicenseStatus(localStatus.data);
+          }
+          if (result.error.code !== "NETWORK_ERROR") {
+            setLicenseError(result.error.message);
+          }
+        }
+      } catch {
+        if (active) {
+          setLicenseError("Hali ya leseni haikuweza kusasishwa.");
+        }
+      }
+    }
+
+    const timer = window.setInterval(() => {
+      void refreshLicense();
+    }, 5 * 60 * 1000);
+    window.addEventListener("focus", refreshLicense);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshLicense);
+    };
+  }, [licenseStatus?.status]);
   useEffect(() => {
     let active = true;
     const controls = window.bibleDesktop.windowControls;
@@ -864,6 +1031,12 @@ export default function App() {
     setFontScale((current) => adjustScriptureFontScale(current, direction));
   }
 
+  function adjustPresentationSize(direction: -1 | 1) {
+    setPresentationFontSize((current) =>
+      adjustPresentationFontSize(current, direction),
+    );
+  }
+
   function syncComparisonScroll(source: "primary" | "compare") {
     if (isSyncingScroll.current) {
       return;
@@ -975,6 +1148,20 @@ export default function App() {
       },
       "reader",
       destination.translationId,
+    );
+  }
+
+  function openStudyVerse(reference: StudyVerseReference) {
+    setIsStudyPanelOpen(true);
+    setActiveSection("reader");
+    void navigateToReference(
+      {
+        bookNumber: reference.bookNumber,
+        chapterNumber: reference.chapterNumber,
+        verseNumber: reference.verseNumber,
+      },
+      "reader",
+      reference.translationId,
     );
   }
 
@@ -1115,7 +1302,7 @@ export default function App() {
       verseNumber: verses[verseIndex]?.verseNumber ?? null,
       background: presentationBackground,
       displayMode: presentationDisplayMode,
-      fontSize: Math.round(64 * fontScale),
+      fontSize: presentationFontSize,
     };
   }
 
@@ -1217,6 +1404,10 @@ export default function App() {
         setActiveSection("reader");
         setIsStudyPanelOpen((open) => !open);
         break;
+      case "notes-library":
+        setActiveSection("library");
+        setIsStudyPanelOpen(false);
+        break;
       case "toggle-theme":
         setTheme((current) => (current === "light" ? "dark" : "light"));
         break;
@@ -1227,6 +1418,11 @@ export default function App() {
       case "next-chapter":
         setActiveSection("reader");
         moveChapter(1);
+        break;
+      case "license":
+        setLicenseError(null);
+        setLicenseNotice(null);
+        setIsLicenseManagerOpen(true);
         break;
       case "about":
         setAboutError(null);
@@ -1288,10 +1484,10 @@ export default function App() {
             }
             break;
           case "increase-font":
-            adjustScriptureSize(1);
+            adjustPresentationSize(1);
             break;
           case "decrease-font":
-            adjustScriptureSize(-1);
+            adjustPresentationSize(-1);
             break;
           case "set-background":
             setPresentationBackground(command.background);
@@ -1327,8 +1523,8 @@ export default function App() {
         setWindowControlError("The presentation passage could not be updated.");
       });
   }, [
-    fontScale,
     isPresentation,
+    presentationFontSize,
     presentationBackground,
     presentationDisplayMode,
     presentationVerseIndex,
@@ -1425,6 +1621,62 @@ export default function App() {
     );
   }, [verses]);
 
+  function updateLicenseStatus(
+    updated: LicenseStatusInfo,
+    closeManager = false,
+  ) {
+    setLicenseStatus(updated);
+    setLicenseError(null);
+    if (closeManager && updated.status === "active") {
+      setIsLicenseManagerOpen(false);
+    }
+  }
+
+  async function openLicenseCheckout(plan?: LicensePlanId) {
+    setLicenseError(null);
+    setLicenseNotice(null);
+    try {
+      const result = await window.bibleDesktop.license.openCheckout(plan);
+      if (!result.ok) {
+        setLicenseError(result.error.message);
+        return;
+      }
+      setLicenseNotice("Tovuti ya malipo imefunguliwa kwenye kivinjari chako.");
+    } catch {
+      setLicenseError("Tovuti ya malipo haikuweza kufunguliwa.");
+    }
+  }
+
+  if (!isLicenseReady) {
+    return (
+      <main className="license-loading" role="status">
+        Inakagua leseni ya programu…
+      </main>
+    );
+  }
+
+  if (
+    !licenseStatus ||
+    licenseStatus.status === "expired" ||
+    licenseStatus.status === "blocked" ||
+    isLicenseManagerOpen
+  ) {
+    return (
+      <LicenseGate
+        license={licenseStatus}
+        initialError={licenseError}
+        onClose={
+          licenseStatus &&
+          licenseStatus.status !== "expired" &&
+          licenseStatus.status !== "blocked"
+            ? () => setIsLicenseManagerOpen(false)
+            : undefined
+        }
+        onLicenseUpdated={updateLicenseStatus}
+      />
+    );
+  }
+
   return (
     <main className="app-shell">
       <AppTitleBar
@@ -1463,6 +1715,54 @@ export default function App() {
         onToggleMaximize={() => void runWindowAction("toggleMaximize")}
         onClose={() => void runWindowAction("close")}
       />
+
+      {licenseStatus.status === "trial" ? (
+        <aside className="trial-banner" role="status">
+          <div>
+            <strong>Free Trial</strong>
+            <span>
+              Jaribio la bure: masaa{" "}
+              {Math.ceil(licenseStatus.remainingTrialMs / (60 * 60 * 1000))}{" "}
+              yamebaki
+            </span>
+          </div>
+          <div className="trial-banner-actions">
+            <button
+              type="button"
+              disabled={!licenseStatus.checkoutConfigured}
+              title={
+                licenseStatus.checkoutConfigured
+                  ? "Fungua tovuti ya malipo"
+                  : "Tovuti ya malipo bado inaunganishwa"
+              }
+              onClick={() => void openLicenseCheckout()}
+            >
+              {licenseStatus.checkoutConfigured
+                ? "Lipia Sasa"
+                : "Malipo hayajaunganishwa"}
+            </button>
+            <button
+              type="button"
+              className="trial-activate-button"
+              onClick={() => {
+                setLicenseError(null);
+                setLicenseNotice(null);
+                setIsLicenseManagerOpen(true);
+              }}
+            >
+              Weka Key
+            </button>
+          </div>
+        </aside>
+      ) : null}
+      {licenseError || licenseNotice ? (
+        <p
+          className={`license-inline-message${licenseError ? " is-error" : ""}`}
+          role={licenseError ? "alert" : "status"}
+        >
+          {licenseError ?? licenseNotice}
+        </p>
+      ) : null}
 
       <div
         className={`reader-layout${isSidebarVisible ? "" : " sidebar-collapsed"}`}
@@ -1641,9 +1941,6 @@ export default function App() {
                   ? ` ${selectedChapterNumber}`
                   : ""}
               </h1>
-              <p className="reading-subtitle">
-                {selectedTranslation?.name ?? "Choose a translation to begin"}
-              </p>
             </div>
 
             <div className="chapter-controls" aria-label="Chapter navigation">
@@ -1817,37 +2114,52 @@ export default function App() {
                     (item) => item.verseNumber === verse.verseNumber,
                   );
                   return (
-                  <button
-                    className={[
-                      "verse",
-                      annotation?.highlightColor
-                        ? `highlight-${annotation.highlightColor}`
-                        : "",
-                      selectedVerseNumber === verse.verseNumber
-                        ? "is-selected"
-                        : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                    key={verse.verseNumber}
-                    id={`verse-${verse.verseNumber}`}
-                    data-verse-number={verse.verseNumber}
-                    type="button"
-                    style={{ fontSize: `${Math.round(19 * fontScale)}px` }}
-                    aria-pressed={selectedVerseNumber === verse.verseNumber}
-                    aria-label={`Select ${selectedBookName} ${selectedChapterNumber}:${verse.verseNumber}`}
-                    onClick={() => selectVerse(verse.verseNumber)}
-                  >
-                    <sup className="verse-number">
-                      {verse.verseNumber}
-                    </sup>
-                    <span>{verse.text}</span>
-                    {annotation?.note ? (
-                      <span className="verse-note-marker" aria-label="Has a note">
-                        ✎
-                      </span>
-                    ) : null}
-                  </button>
+                    <div className="verse-entry" key={verse.verseNumber}>
+                      <button
+                        className={[
+                          "verse",
+                          selectedVerseNumber === verse.verseNumber
+                            ? "is-selected"
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        id={`verse-${verse.verseNumber}`}
+                        data-verse-number={verse.verseNumber}
+                        type="button"
+                        style={{ fontSize: `${Math.round(19 * fontScale)}px` }}
+                        aria-pressed={selectedVerseNumber === verse.verseNumber}
+                        aria-label={`Select ${selectedBookName} ${selectedChapterNumber}:${verse.verseNumber}`}
+                        onClick={() => selectVerse(verse.verseNumber)}
+                      >
+                        <sup className="verse-number">{verse.verseNumber}</sup>
+                        <span className="verse-text">
+                          {annotation?.highlightColor ? (
+                            <span
+                              className={`verse-text-highlight highlight-${annotation.highlightColor}`}
+                            >
+                              {verse.text}
+                            </span>
+                          ) : (
+                            verse.text
+                          )}
+                        </span>
+                      </button>
+                      {annotation?.note ? (
+                        <button
+                          type="button"
+                          className="verse-note-marker"
+                          aria-label={`Open note for ${selectedBookName} ${selectedChapterNumber}:${verse.verseNumber}`}
+                          title="Open saved note"
+                          onClick={() => {
+                            selectVerse(verse.verseNumber);
+                            setIsStudyPanelOpen(true);
+                          }}
+                        >
+                          <span aria-hidden="true">✎</span>
+                        </button>
+                      ) : null}
+                    </div>
                   );
                 })}
               </article>
@@ -1950,6 +2262,12 @@ export default function App() {
               bookName={selectedBookName}
               chapterNumber={selectedChapterNumber}
               selectedVerseNumber={selectedVerseNumber}
+              verseText={
+                verses.find(
+                  (verse) => verse.verseNumber === selectedVerseNumber,
+                )?.text ?? null
+              }
+              translationName={selectedTranslation?.name ?? ""}
               annotations={currentAnnotations}
               noteDraft={noteDraft}
               highlightColor={draftHighlightColor}
@@ -1966,6 +2284,7 @@ export default function App() {
               onClearNote={() =>
                 void saveSelectedAnnotation(null, draftHighlightColor)
               }
+              onPrint={setPrintDocument}
             />
           </div>
         ) : null}
@@ -1979,12 +2298,38 @@ export default function App() {
           onQueryChange={setGlobalSearchQuery}
           onOpenResult={openSearchResult}
         />
+        {activeSection === "library" ? (
+          <NotesLessonsLibrary
+            initialTranslationId={selectedTranslationId}
+            currentVerse={
+              selectedTranslationId &&
+              selectedBookNumber !== null &&
+              selectedChapterNumber !== null &&
+              selectedVerseNumber !== null
+                ? {
+                    translationId: selectedTranslationId,
+                    bookNumber: selectedBookNumber,
+                    chapterNumber: selectedChapterNumber,
+                    verseNumber: selectedVerseNumber,
+                  }
+                : null
+            }
+            onOpenVerse={openStudyVerse}
+            onPrint={setPrintDocument}
+          />
+        ) : null}
       </div>
+      {printDocument ? <PrintableDocument document={printDocument} /> : null}
       {isAboutOpen ? (
         <AboutDialog
           error={aboutError}
+          license={licenseStatus}
           onClose={() => setIsAboutOpen(false)}
           onContact={(method) => void openContact(method)}
+          onManageLicense={() => {
+            setIsAboutOpen(false);
+            setIsLicenseManagerOpen(true);
+          }}
         />
       ) : null}
     </main>

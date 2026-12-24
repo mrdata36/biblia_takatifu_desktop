@@ -124,6 +124,73 @@ const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    apply(database) {
+      database.exec(`
+        CREATE TABLE app_license (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          device_id TEXT NOT NULL,
+          trial_started_at INTEGER NOT NULL,
+          last_seen_at INTEGER NOT NULL,
+          license_status TEXT NOT NULL
+            CHECK (license_status IN ('trial', 'active', 'expired', 'blocked')),
+          plan TEXT
+            CHECK (plan IS NULL OR plan IN ('6_months', '1_year', 'church_1_year')),
+          max_devices INTEGER
+            CHECK (max_devices IS NULL OR max_devices IN (1, 4)),
+          token_masked TEXT,
+          expires_at INTEGER,
+          signed_payload TEXT,
+          signature TEXT,
+          last_verified_at INTEGER,
+          blocked_reason TEXT,
+          CHECK (
+            (license_status = 'active' AND plan IS NOT NULL AND max_devices IS NOT NULL)
+            OR license_status != 'active'
+          )
+        );
+      `);
+    },
+  },
+  {
+    version: 5,
+    apply(database) {
+      database.exec(`
+        CREATE TABLE study_lessons (
+          id INTEGER PRIMARY KEY,
+          title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 200),
+          speaker TEXT CHECK (speaker IS NULL OR length(speaker) <= 120),
+          lesson_date TEXT,
+          body TEXT NOT NULL CHECK (length(body) <= 50000),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE study_lesson_verses (
+          lesson_id INTEGER NOT NULL
+            REFERENCES study_lessons(id) ON DELETE CASCADE,
+          verse_id INTEGER NOT NULL
+            REFERENCES verses(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL CHECK (position >= 0),
+          PRIMARY KEY (lesson_id, verse_id),
+          UNIQUE (lesson_id, position)
+        );
+
+        CREATE INDEX study_lesson_verses_order_idx
+          ON study_lesson_verses(lesson_id, position);
+      `);
+    },
+  },
+  {
+    version: 6,
+    apply(database) {
+      database.exec(`
+        ALTER TABLE app_license
+        ADD COLUMN clock_offset_ms INTEGER NOT NULL DEFAULT 0
+      `);
+    },
+  },
 ];
 
 export function migrateDatabase(database: BibleDatabase): void {

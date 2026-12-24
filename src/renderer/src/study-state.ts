@@ -9,6 +9,8 @@ export interface StudyPassage {
 export const STUDY_HISTORY_STORAGE_KEY = "mrdata-bible-reading-history";
 export const STUDY_BOOKMARKS_STORAGE_KEY = "mrdata-bible-bookmarks";
 export const STUDY_FONT_SCALE_STORAGE_KEY = "mrdata-bible-font-scale";
+export const PRESENTATION_FONT_SIZE_STORAGE_KEY =
+  "mrdata-bible-presentation-font-size";
 export const MAX_STUDY_HISTORY_ITEMS = 30;
 
 function isStudyPassage(value: unknown): value is StudyPassage {

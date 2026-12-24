@@ -59,6 +59,8 @@ export const PRESENTATION_BACKGROUND_OPTIONS: readonly PresentationBackground[] 
 export const SCRIPTURE_FONT_SCALE_MIN = 0.75;
 export const SCRIPTURE_FONT_SCALE_MAX = 1.75;
 export const SCRIPTURE_FONT_SCALE_STEP = 1 / 16;
+export const PRESENTATION_FONT_SIZE_MIN = 48;
+export const PRESENTATION_FONT_SIZE_MAX = 112;
 
 export function resolvePresentationShortcut(
   event: PresentationShortcutEvent,
@@ -203,7 +205,10 @@ export function adjustPresentationFontSize(
   currentSize: number,
   direction: -1 | 1,
 ): number {
-  return Math.min(112, Math.max(32, currentSize + direction * 4));
+  return Math.min(
+    PRESENTATION_FONT_SIZE_MAX,
+    Math.max(PRESENTATION_FONT_SIZE_MIN, currentSize + direction * 4),
+  );
 }
 
 export function getPresentationVerseWindow(

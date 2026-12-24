@@ -47,6 +47,46 @@ export interface VerseAnnotationRow {
   updated_at: string;
 }
 
+export interface StudyNoteRow extends VerseAnnotationRow {
+  translation_id: string;
+  translation_name: string;
+  canonical_number: number;
+  name_en: string;
+  name_sw: string;
+  chapter_number: number;
+  verse_text: string;
+}
+
+export interface StudyLesson {
+  id: number;
+  title: string;
+  speaker: string | null;
+  lessonDate: string | null;
+  body: string;
+  updatedAt: string;
+  attachedVerses: StudyLessonVerse[];
+}
+
+export interface StudyLessonVerse {
+  translationId: string;
+  translationName: string;
+  bookNumber: number;
+  bookNameEn: string;
+  bookNameSw: string;
+  chapterNumber: number;
+  verseNumber: number;
+  text: string;
+}
+
+export interface StudyLessonWrite {
+  id: number | null;
+  title: string;
+  speaker: string | null;
+  lessonDate: string | null;
+  body: string;
+  verseIds: number[];
+}
+
 export interface TranslationCounts {
   books: number;
   chapters: number;

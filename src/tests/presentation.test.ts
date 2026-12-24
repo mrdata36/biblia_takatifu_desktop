@@ -186,13 +186,15 @@ test("presentation navigation advances through available verses and chapters onl
 test("presentation font sizing is adjustable and bounded", () => {
   assert.equal(adjustPresentationFontSize(64, 1), 68);
   assert.equal(adjustPresentationFontSize(112, 1), 112);
-  assert.equal(adjustPresentationFontSize(32, -1), 32);
+  assert.equal(adjustPresentationFontSize(48, -1), 48);
 });
 
-test("reader and presentation font scale is shared, persistent-ready, and bounded", () => {
+test("reader and presentation font controls use separate bounded sizing", () => {
   assert.equal(adjustScriptureFontScale(1, 1), 1.0625);
   assert.equal(adjustScriptureFontScale(1.75, 1), 1.75);
   assert.equal(adjustScriptureFontScale(0.75, -1), 0.75);
+  assert.equal(adjustPresentationFontSize(64, 1), 68);
+  assert.equal(adjustPresentationFontSize(64, -1), 60);
 });
 
 test("presentation backgrounds provide readable contrasting palettes", () => {
