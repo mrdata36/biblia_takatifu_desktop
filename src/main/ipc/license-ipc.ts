@@ -28,7 +28,15 @@ function forbidden<T>(): LicenseApiResult<T> {
 }
 
 export function isLicenseActivationRequest(args: unknown[]): args is [string] {
-  return args.length === 1 && isLicenseToken(args[0]);
+  if (args.length !== 1 || typeof args[0] !== "string") {
+    return false;
+  }
+  const candidate: unknown = args[0];
+  const input = (candidate as string).trim();
+  if (isLicenseToken(candidate)) {
+    return true;
+  }
+  return !input.toUpperCase().startsWith("BTK-") && input.length > 0;
 }
 
 export function isLicenseCopyRequest(args: unknown[]): args is [] {

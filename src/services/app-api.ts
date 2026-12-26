@@ -1,6 +1,7 @@
 import type {
   LicensePlanId,
   LicenseStatus,
+  StoredLicensePlanId,
 } from "./license-domain";
 
 export interface AppInfo {
@@ -16,7 +17,7 @@ export interface LicenseStatusInfo {
   deviceCode: string;
   trialStartedAt: number;
   remainingTrialMs: number;
-  plan: LicensePlanId | null;
+  plan: StoredLicensePlanId | null;
   maxDevices: number | null;
   tokenMasked: string | null;
   expiresAt: number | null;
@@ -35,7 +36,7 @@ export type LicenseErrorCode =
   | "STORAGE_ERROR";
 
 export type LicenseApiResult<T> =
-  | { ok: true; data: T }
+  | { ok: true; data: T; message?: string }
   | { ok: false; error: { code: LicenseErrorCode; message: string } };
 
 export interface LicenseApi {

@@ -27,6 +27,9 @@ import StudyNotesPanel from "./StudyNotesPanel";
 import { getReaderDestination } from "./search-navigation";
 import { parseScriptureReference } from "./scripture-jump";
 import { selectDefaultTranslationId } from "./translation-selection";
+import {
+  isUnexpiredTemporaryMasterOverride,
+} from "../../services/license-domain";
 import type { LicensePlanId } from "../../services/license-domain";
 import {
   adjustScriptureFontScale,
@@ -243,6 +246,10 @@ export default function App() {
         }
         setLicenseStatus(status.data);
         setIsLicenseReady(true);
+        if (isUnexpiredTemporaryMasterOverride(status.data)) {
+          setLicenseError(null);
+          return;
+        }
         const refreshed = await window.bibleDesktop.license.refresh();
         if (!active) {
           return;
@@ -316,6 +323,7 @@ export default function App() {
   useEffect(() => {
     if (
       !licenseStatus ||
+      isUnexpiredTemporaryMasterOverride(licenseStatus) ||
       (licenseStatus.status !== "trial" &&
         licenseStatus.status !== "active")
     ) {
@@ -360,7 +368,11 @@ export default function App() {
       window.clearInterval(timer);
       window.removeEventListener("focus", refreshLicense);
     };
-  }, [licenseStatus?.status]);
+  }, [
+    licenseStatus?.status,
+    licenseStatus?.plan,
+    licenseStatus?.expiresAt,
+  ]);
   useEffect(() => {
     let active = true;
     const controls = window.bibleDesktop.windowControls;

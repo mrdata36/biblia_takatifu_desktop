@@ -87,7 +87,9 @@ export default function AboutDialog({
             <span className="about-contact-label">Plan / devices</span>
             <strong>
               {license?.plan
-                ? LICENSE_PLANS[license.plan].name
+                ? license.plan === "temp_master_override"
+                  ? "Temporary Master Key"
+                  : LICENSE_PLANS[license.plan].name
                 : "24-hour free trial"}{" "}
               · {license?.maxDevices ?? 1} device
               {(license?.maxDevices ?? 1) === 1 ? "" : "s"}

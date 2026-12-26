@@ -191,6 +191,51 @@ const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 7,
+    apply(database) {
+      database.exec(`
+        PRAGMA foreign_keys = OFF;
+        CREATE TABLE app_license_v7 (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          device_id TEXT NOT NULL,
+          trial_started_at INTEGER NOT NULL,
+          last_seen_at INTEGER NOT NULL,
+          license_status TEXT NOT NULL
+            CHECK (license_status IN ('trial', 'active', 'expired', 'blocked')),
+          plan TEXT
+            CHECK (plan IS NULL OR plan IN ('6_months', '1_year', 'church_1_year', 'temp_master_override')),
+          source TEXT
+            CHECK (source IS NULL OR source IN ('remote_api', 'offline_master_key')),
+          max_devices INTEGER
+            CHECK (max_devices IS NULL OR max_devices IN (1, 4)),
+          token_masked TEXT,
+          expires_at INTEGER,
+          signed_payload TEXT,
+          signature TEXT,
+          last_verified_at INTEGER,
+          blocked_reason TEXT,
+          clock_offset_ms INTEGER NOT NULL DEFAULT 0,
+          CHECK (
+            (license_status = 'active' AND plan IS NOT NULL AND max_devices IS NOT NULL)
+            OR license_status != 'active'
+          )
+        );
+        INSERT INTO app_license_v7 (
+          id, device_id, trial_started_at, last_seen_at, license_status, plan,
+          source, max_devices, token_masked, expires_at, signed_payload, signature,
+          last_verified_at, blocked_reason, clock_offset_ms
+        )
+        SELECT id, device_id, trial_started_at, last_seen_at, license_status, plan,
+          'remote_api', max_devices, token_masked, expires_at, signed_payload, signature,
+          last_verified_at, blocked_reason, clock_offset_ms
+        FROM app_license;
+        DROP TABLE app_license;
+        ALTER TABLE app_license_v7 RENAME TO app_license;
+        PRAGMA foreign_keys = ON;
+      `);
+    },
+  },
 ];
 
 export function migrateDatabase(database: BibleDatabase): void {

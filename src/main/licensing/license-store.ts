@@ -1,5 +1,9 @@
 import { isLicensePlanId } from "../../services/license-domain";
-import type { LicensePlanId, LicenseStatus } from "../../services/license-domain";
+import type {
+  LicenseSource,
+  LicenseStatus,
+  StoredLicensePlanId,
+} from "../../services/license-domain";
 import type { BibleDatabase } from "../database/database-types";
 
 export interface StoredLicense {
@@ -8,7 +12,8 @@ export interface StoredLicense {
   lastSeenAt: number;
   clockOffsetMs: number;
   status: LicenseStatus;
-  plan: LicensePlanId | null;
+  plan: StoredLicensePlanId | null;
+  source: LicenseSource | null;
   maxDevices: number | null;
   tokenMasked: string | null;
   expiresAt: number | null;
@@ -25,6 +30,7 @@ interface LicenseRow {
   clock_offset_ms: number;
   license_status: string;
   plan: string | null;
+  source: string | null;
   max_devices: number | null;
   token_masked: string | null;
   expires_at: number | null;
@@ -36,7 +42,7 @@ interface LicenseRow {
 
 const SELECT_LICENSE = `
   SELECT device_id, trial_started_at, last_seen_at, license_status, plan,
-         max_devices, token_masked, expires_at, signed_payload, signature,
+         source, max_devices, token_masked, expires_at, signed_payload, signature,
          last_verified_at, blocked_reason, clock_offset_ms
   FROM app_license
   WHERE id = 1
@@ -45,11 +51,11 @@ const SELECT_LICENSE = `
 const UPSERT_LICENSE = `
   INSERT INTO app_license (
     id, device_id, trial_started_at, last_seen_at, license_status, plan,
-    max_devices, token_masked, expires_at, signed_payload, signature,
+    source, max_devices, token_masked, expires_at, signed_payload, signature,
     last_verified_at, blocked_reason, clock_offset_ms
   ) VALUES (
     1, @deviceId, @trialStartedAt, @lastSeenAt, @status, @plan,
-    @maxDevices, @tokenMasked, @expiresAt, @signedPayload, @signature,
+    @source, @maxDevices, @tokenMasked, @expiresAt, @signedPayload, @signature,
     @lastVerifiedAt, @blockedReason, @clockOffsetMs
   )
   ON CONFLICT(id) DO UPDATE SET
@@ -63,18 +69,28 @@ const UPSERT_LICENSE = `
     expires_at = excluded.expires_at,
     signed_payload = excluded.signed_payload,
     signature = excluded.signature,
+    source = excluded.source,
     last_verified_at = excluded.last_verified_at,
     blocked_reason = excluded.blocked_reason,
     clock_offset_ms = excluded.clock_offset_ms
 `;
 
 function mapLicenseRow(row: LicenseRow): StoredLicense {
+  const validPlan =
+    row.plan === null ||
+    row.plan === "temp_master_override" ||
+    isLicensePlanId(row.plan);
+  const validSource =
+    row.source === null ||
+    row.source === "remote_api" ||
+    row.source === "offline_master_key";
   if (
     (row.license_status !== "trial" &&
       row.license_status !== "active" &&
       row.license_status !== "expired" &&
       row.license_status !== "blocked") ||
-    (row.plan !== null && !isLicensePlanId(row.plan))
+    !validPlan ||
+    !validSource
   ) {
     throw new Error("Stored license state is invalid.");
   }
@@ -84,7 +100,8 @@ function mapLicenseRow(row: LicenseRow): StoredLicense {
     lastSeenAt: row.last_seen_at,
     clockOffsetMs: row.clock_offset_ms,
     status: row.license_status,
-    plan: row.plan,
+    plan: row.plan as StoredLicensePlanId | null,
+    source: row.source as LicenseSource | null,
     maxDevices: row.max_devices,
     tokenMasked: row.token_masked,
     expiresAt: row.expires_at,

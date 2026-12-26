@@ -46,7 +46,7 @@ test("database is created, seeded, and migrated", async () => {
   await withTemporaryDatabase((filePath) => {
     const database = openBibleDatabase(filePath);
     try {
-      assert.equal(getSchemaVersion(database), 6);
+      assert.equal(getSchemaVersion(database), 7);
       assert.equal(
         database
           .prepare(

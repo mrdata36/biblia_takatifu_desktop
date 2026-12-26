@@ -4,7 +4,6 @@ import type {
   LicenseStatusInfo,
 } from "../../services/app-api";
 import {
-  formatLicenseTokenInput,
   LICENSE_PLANS,
 } from "../../services/license-domain";
 import type { LicensePlanId } from "../../services/license-domain";
@@ -40,6 +39,14 @@ function explainStatus(license: LicenseStatusInfo | null): string {
     )}.`;
   }
   if (license.plan) {
+    if (license.plan === "temp_master_override") {
+      const expiresOn = license.expiresAt
+        ? new Intl.DateTimeFormat("sw-TZ", { dateStyle: "medium" }).format(
+            new Date(license.expiresAt),
+          )
+        : "haijulikani";
+      return `Leseni ya muda · Temporary Master Key · inaisha ${expiresOn}.`;
+    }
     const expiresOn = license.expiresAt
       ? new Intl.DateTimeFormat("sw-TZ", { dateStyle: "medium" }).format(
           new Date(license.expiresAt),
@@ -75,7 +82,7 @@ export default function LicenseGate({
       if (result.data.status === "active") {
         onLicenseUpdated(result.data);
         setToken("");
-        setNotice("Leseni imewezeshwa kwenye kifaa hiki.");
+        setNotice(result.message ?? "Leseni imewezeshwa kwenye kifaa hiki.");
         if (onClose) {
           window.setTimeout(() => onLicenseUpdated(result.data, true), 1200);
         } else {
@@ -245,14 +252,11 @@ export default function LicenseGate({
               autoComplete="off"
               autoCapitalize="characters"
               spellCheck={false}
-              maxLength={18}
               placeholder="BTK-XXXX-XXXX-XXXX"
               value={token}
-              onChange={(event) =>
-                setToken(formatLicenseTokenInput(event.currentTarget.value))
-              }
+              onChange={(event) => setToken(event.currentTarget.value)}
             />
-            <button type="submit" disabled={isWorking || token.length !== 18}>
+            <button type="submit" disabled={isWorking || token.trim().length === 0}>
               {isWorking ? "Inathibitisha…" : "Washa"}
             </button>
           </div>

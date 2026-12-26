@@ -7,7 +7,6 @@ import {
   CLOCK_ROLLBACK_TOLERANCE_MS,
   evaluateTrial,
   isLicensePlanId,
-  isLicenseToken,
   LICENSE_PLANS,
   maskLicenseToken,
   TRIAL_DURATION_MS,
@@ -19,6 +18,12 @@ import type {
 import type { DeviceIdentity } from "./device-id";
 import { LicenseStore } from "./license-store";
 import type { StoredLicense } from "./license-store";
+import {
+  ENABLE_TEMP_MASTER_KEY,
+  TEMP_MASTER_KEY_EXPIRES_AT,
+  TEMP_MASTER_KEY_HASH,
+  matchesTempMasterKey,
+} from "./tempMasterKey";
 
 export interface LicenseConfig {
   apiUrl: string | null;
@@ -56,7 +61,7 @@ const DEFAULT_LICENSE_WEB_URL =
   "https://bibliatakatifudesktop-website.vercel.app/buy";
 const DEFAULT_LICENSE_PUBLIC_KEY =
   "-----BEGIN PUBLIC KEY-----\n" +
-  "MCowBQYDK2VwAyEA7bRA0APRq7zMtmfkzzrKVh4ujPvSzCqP4Qej4ZA00Ok=\n" +
+  "MCowBQYDK2VwAyEA7vZqRpUXKV1POuUwtUmYGNnGo8q/p7/bc3e2g8oQ0gk=\n" +
   "-----END PUBLIC KEY-----";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -238,6 +243,9 @@ export class LicenseService {
       now?: () => number;
       fetch?: FetchFunction;
       openExternal: ExternalOpener;
+      tempMasterKeyEnabled?: boolean;
+      tempMasterKeyHash?: string;
+      tempMasterKeyExpiresAt?: string;
     },
   ) {}
 
@@ -292,15 +300,45 @@ export class LicenseService {
   }
 
   async activateToken(token: string): Promise<LicenseApiResult<LicenseStatusInfo>> {
-    if (!isLicenseToken(token)) {
+    const tempEnabled =
+      this.options.tempMasterKeyEnabled ?? ENABLE_TEMP_MASTER_KEY;
+    const tempExpiresAt =
+      this.options.tempMasterKeyExpiresAt ?? TEMP_MASTER_KEY_EXPIRES_AT;
+    const tempHash =
+      this.options.tempMasterKeyHash ?? TEMP_MASTER_KEY_HASH;
+    const localNow = this.now();
+
+    if (
+      tempEnabled &&
+      localNow < Date.parse(tempExpiresAt) &&
+      matchesTempMasterKey(token, tempHash)
+    ) {
+      const current = this.store.get() ?? this.createTrial(localNow);
+      const expiresAt = Date.parse(tempExpiresAt);
+      const activated: StoredLicense = {
+        ...current,
+        deviceId: this.device.id,
+        status: "active",
+        plan: "temp_master_override",
+        source: "offline_master_key",
+        maxDevices: 1,
+        tokenMasked: null,
+        expiresAt,
+        signedPayload: null,
+        signature: null,
+        lastSeenAt: localNow,
+        clockOffsetMs: 0,
+        lastVerifiedAt: localNow,
+        blockedReason: null,
+      };
+      this.store.save(activated);
       return {
-        ok: false,
-        error: {
-          code: "INVALID_INPUT",
-          message: "Weka license key sahihi katika muundo BTK-XXXX-XXXX-XXXX.",
-        },
+        ok: true,
+        data: this.toStatusInfo(activated),
+        message: "License activated successfully (Temporary Master Key).",
       };
     }
+
     if (!this.config.apiUrl || !this.config.publicKey) {
       return this.notConfigured();
     }
@@ -321,6 +359,7 @@ export class LicenseService {
           ...current,
           deviceId: this.device.id,
           status: "blocked" as const,
+          source: "remote_api" as const,
           blockedReason: response.reason ?? "license_blocked",
           lastSeenAt: serverNow,
           clockOffsetMs: serverNow - localNow,
@@ -335,6 +374,7 @@ export class LicenseService {
           ...current,
           deviceId: this.device.id,
           status: "expired" as const,
+          source: "remote_api" as const,
           blockedReason: response.reason ?? "expired",
           lastSeenAt: serverNow,
           clockOffsetMs: serverNow - localNow,
@@ -357,11 +397,18 @@ export class LicenseService {
     let current: StoredLicense;
     try {
       current = this.loadAndRefreshLocalState();
+      if (this.isTemporaryMasterOverride(current)) {
+        return { ok: true, data: this.toStatusInfo(current) };
+      }
       const localNow = this.now();
       if (!current.signedPayload) {
         const response = await this.post("/api/license/trial/check", {
           device_id: this.device.id,
         });
+        current = this.loadAndRefreshLocalState();
+        if (this.isTemporaryMasterOverride(current)) {
+          return { ok: true, data: this.toStatusInfo(current) };
+        }
         const serverNow = response.serverTime ?? localNow;
         if (response.status === "blocked") {
           current = {
@@ -435,6 +482,10 @@ export class LicenseService {
           signed_payload: current.signedPayload,
           signature: current.signature,
         });
+        current = this.loadAndRefreshLocalState();
+        if (this.isTemporaryMasterOverride(current)) {
+          return { ok: true, data: this.toStatusInfo(current) };
+        }
         const serverNow = response.serverTime ?? localNow;
         if (response.status === "blocked") {
           current = {
@@ -528,6 +579,7 @@ export class LicenseService {
       clockOffsetMs: 0,
       status: "trial",
       plan: null,
+      source: null,
       maxDevices: null,
       tokenMasked: null,
       expiresAt: null,
@@ -594,6 +646,20 @@ export class LicenseService {
           blockedReason: CLOCK_ROLLBACK_REASON,
         };
       }
+      if (this.isTemporaryMasterOverride(license)) {
+        if (license.expiresAt === null || now >= license.expiresAt) {
+          return {
+            ...license,
+            status: "expired",
+            lastSeenAt: Math.max(license.lastSeenAt, now),
+          };
+        }
+        return {
+          ...license,
+          status: "active",
+          lastSeenAt: Math.max(license.lastSeenAt, now),
+        };
+      }
       const payload = this.verifyLocalSignedLicense(license);
       if (!payload || payload.status === "blocked") {
         return {
@@ -636,6 +702,13 @@ export class LicenseService {
     };
   }
 
+  private isTemporaryMasterOverride(license: StoredLicense): boolean {
+    return (
+      license.source === "offline_master_key" &&
+      license.plan === "temp_master_override"
+    );
+  }
+
   private applySignedResponse(
     response: LicenseServerResponse,
     token?: string,
@@ -676,6 +749,7 @@ export class LicenseService {
       clockOffsetMs: now - localNow,
       status,
       plan: payload.plan,
+      source: "remote_api",
       maxDevices: payload.max_devices,
       tokenMasked: payload.token_masked ?? (token ? maskLicenseToken(token) : null),
       expiresAt: payload.expires_at,

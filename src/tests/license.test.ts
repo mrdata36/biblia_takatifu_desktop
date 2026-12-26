@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
+import path from "node:path";
 import test from "node:test";
+import type { IpcMain, IpcMainInvokeEvent } from "electron";
+import { BibleImportService } from "../main/database/bible-import-service";
 import { openBibleDatabase } from "../main/database/connection";
+import { getInitialTranslationPaths } from "../main/database/initial-translations";
 import { getSchemaVersion } from "../main/database/schema";
 import { createDeviceIdentity } from "../main/licensing/device-id";
+import { registerBibleIpcHandlers } from "../main/ipc/bible-ipc";
 import {
   isLicenseActivationRequest,
   isLicenseCopyRequest,
@@ -15,10 +20,15 @@ import {
 } from "../main/licensing/license-service";
 import { LicenseStore } from "../main/licensing/license-store";
 import {
+  hashNormalizedMasterKey,
+  matchesTempMasterKey,
+} from "../main/licensing/tempMasterKey";
+import {
   CLOCK_ROLLBACK_TOLERANCE_MS,
   evaluateTrial,
   formatLicenseTokenInput,
   formatShortDeviceId,
+  isUnexpiredTemporaryMasterOverride,
   isLicenseToken,
   LICENSE_PLANS,
   maskLicenseToken,
@@ -34,7 +44,7 @@ test("live licensing API, checkout, and public key are configured by default", (
     webUrl: "https://bibliatakatifudesktop-website.vercel.app/buy",
     publicKey:
       "-----BEGIN PUBLIC KEY-----\n" +
-      "MCowBQYDK2VwAyEA7bRA0APRq7zMtmfkzzrKVh4ujPvSzCqP4Qej4ZA00Ok=\n" +
+      "MCowBQYDK2VwAyEA7vZqRpUXKV1POuUwtUmYGNnGo8q/p7/bc3e2g8oQ0gk=\n" +
       "-----END PUBLIC KEY-----",
   });
   assert.equal(createPublicKey(config.publicKey ?? "").asymmetricKeyType, "ed25519");
@@ -43,6 +53,9 @@ test("live licensing API, checkout, and public key are configured by default", (
 function createService(options: {
   now: () => number;
   fetch?: typeof fetch;
+  tempMasterKeyEnabled?: boolean;
+  tempMasterKeyHash?: string;
+  tempMasterKeyExpiresAt?: string;
   config?: {
     apiUrl: string | null;
     webUrl: string | null;
@@ -69,6 +82,9 @@ function createService(options: {
       now: options.now,
       fetch: options.fetch,
       openExternal: async () => {},
+      tempMasterKeyEnabled: options.tempMasterKeyEnabled,
+      tempMasterKeyHash: options.tempMasterKeyHash,
+      tempMasterKeyExpiresAt: options.tempMasterKeyExpiresAt,
     },
   );
   return { database, device, service };
@@ -108,6 +124,291 @@ test("clock rollback beyond ten minutes blocks the trial", () => {
   );
   assert.equal(state.status, "blocked");
   assert.equal(state.clockRollbackDetected, true);
+});
+
+test("only an active unexpired temporary override is treated as offline", () => {
+  const now = Date.UTC(2026, 11, 26);
+  const license = {
+    status: "active" as const,
+    plan: "temp_master_override" as const,
+    expiresAt: now + 1,
+  };
+  assert.equal(isUnexpiredTemporaryMasterOverride(license, now), true);
+  assert.equal(isUnexpiredTemporaryMasterOverride(license, now + 1), false);
+  assert.equal(
+    isUnexpiredTemporaryMasterOverride(
+      { ...license, status: "expired" },
+      now,
+    ),
+    false,
+  );
+});
+
+test("temporary master key activates offline and does not call the API", async () => {
+  const key = "  temporary-master-key  ";
+  const hash = hashNormalizedMasterKey(key);
+  let apiCalls = 0;
+  const { database, service } = createService({
+    now: () => Date.UTC(2026, 11, 26),
+    fetch: async () => {
+      apiCalls += 1;
+      return new Response();
+    },
+    tempMasterKeyHash: hash,
+    tempMasterKeyExpiresAt: "2027-02-28T23:59:59Z",
+    config: {
+      apiUrl: "https://license.example.test",
+      webUrl: "https://license.example.test/buy",
+      publicKey: "unused",
+    },
+  });
+  try {
+    await service.initialize();
+    const result = await service.activateToken(key);
+    assert.equal(result.ok, true);
+    assert.equal(
+      result.message,
+      "License activated successfully (Temporary Master Key).",
+    );
+    assert.equal(apiCalls, 0);
+    assert.equal(matchesTempMasterKey("TEMPORARY-MASTER-KEY", hash), true);
+    const stored = new LicenseStore(database).get();
+    assert.equal(stored?.status, "active");
+    assert.equal(stored?.plan, "temp_master_override");
+    assert.equal(stored?.source, "offline_master_key");
+  } finally {
+    database.close();
+  }
+});
+
+test("temporary master key keeps Bible IPC available and quiet across startup refresh", async () => {
+  const now = Date.UTC(2026, 11, 26);
+  const key = "TEMPORARY-MASTER-KEY";
+  const hash = hashNormalizedMasterKey(key);
+  let apiCalls = 0;
+  let resolveTrialCheck!: (response: Response) => void;
+  let markRequestStarted!: () => void;
+  const pendingTrialCheck = new Promise<Response>((resolve) => {
+    resolveTrialCheck = resolve;
+  });
+  const trialCheckStarted = new Promise<void>((resolve) => {
+    markRequestStarted = resolve;
+  });
+  const config = {
+    apiUrl: "https://license.example.test",
+    webUrl: "https://license.example.test/buy",
+    publicKey: "unused",
+  };
+  const { database, device, service } = createService({
+    now: () => now,
+    fetch: async () => {
+      apiCalls += 1;
+      markRequestStarted();
+      return pendingTrialCheck;
+    },
+    tempMasterKeyHash: hash,
+    config,
+  });
+
+  try {
+    await service.initialize();
+    await new BibleImportService(database).importTranslation(
+      getInitialTranslationPaths(
+        path.resolve(__dirname, "../../resources/bible-data"),
+      )[0],
+    );
+
+    const verificationInFlight = service.verifyOnline();
+    await trialCheckStarted;
+    const activation = await service.activateToken(key);
+    assert.equal(activation.ok, true);
+
+    resolveTrialCheck(
+      new Response(
+        JSON.stringify({
+          status: "trial",
+          trial_started_at: now,
+          server_time: now,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await verificationInFlight;
+    assert.equal(apiCalls, 1);
+
+    const reloadedService = new LicenseService(
+      new LicenseStore(database),
+      device,
+      config,
+      {
+        now: () => now,
+        fetch: async () => {
+          apiCalls += 1;
+          throw new Error("Unexpected API request for the offline override.");
+        },
+        openExternal: async () => {},
+      },
+    );
+    await reloadedService.initialize();
+    const startupRefresh = await reloadedService.verifyOnline();
+    assert.equal(startupRefresh.ok, true);
+    assert.equal(apiCalls, 1);
+
+    const handlers = new Map<
+      string,
+      (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
+    >();
+    const ipcMain = {
+      handle(
+        channel: string,
+        handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown,
+      ) {
+        handlers.set(channel, handler);
+      },
+    } as unknown as IpcMain;
+    registerBibleIpcHandlers(ipcMain, database, () => {
+      const status = reloadedService.getStatus();
+      return (
+        status.ok &&
+        (status.data.status === "trial" || status.data.status === "active")
+      );
+    });
+
+    const event = {} as IpcMainInvokeEvent;
+    const listBooks = handlers.get("bible:list-books");
+    const listChapters = handlers.get("bible:list-chapters");
+    const getVerses = handlers.get("bible:get-verses");
+    assert.ok(listBooks && listChapters && getVerses);
+
+    const books = listBooks(event) as {
+      ok: boolean;
+      data?: unknown[];
+      error?: { message: string };
+    };
+    assert.equal(books.ok, true, books.error?.message);
+    assert.equal(books.data?.length, 66);
+
+    const chapters = listChapters(event, {
+      translationId: "swahilisuvbible",
+      bookNumber: 1,
+    }) as { ok: boolean; data?: unknown[]; error?: { message: string } };
+    assert.equal(chapters.ok, true, chapters.error?.message);
+    assert.equal(chapters.data?.length, 50);
+
+    const verses = getVerses(event, {
+      translationId: "swahilisuvbible",
+      bookNumber: 1,
+      chapterNumber: 1,
+    }) as { ok: boolean; data?: unknown[]; error?: { message: string } };
+    assert.equal(verses.ok, true, verses.error?.message);
+    assert.equal(verses.data?.length, 31);
+
+    await service.verifyOnline();
+    assert.equal(apiCalls, 1);
+    const status = reloadedService.getStatus();
+    assert.equal(status.ok && status.data.status, "active");
+    assert.equal(status.ok && status.data.plan, "temp_master_override");
+  } finally {
+    database.close();
+  }
+});
+
+test("expired temporary master key rejects offline activation", async () => {
+  const key = "TEMPORARY-MASTER-KEY";
+  const hash = hashNormalizedMasterKey(key);
+  let apiCalls = 0;
+  const { database, service } = createService({
+    now: () => Date.parse("2027-03-01T00:00:00Z"),
+    fetch: async () => {
+      apiCalls += 1;
+      return new Response(
+        JSON.stringify({
+          status: "expired",
+          server_time: Date.parse("2027-03-01T00:00:00Z"),
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+    tempMasterKeyHash: hash,
+    tempMasterKeyExpiresAt: "2027-02-28T23:59:59Z",
+    config: {
+      apiUrl: "https://license.example.test",
+      webUrl: "https://license.example.test/buy",
+      publicKey: "unused",
+    },
+  });
+  try {
+    await service.initialize();
+    const result = await service.activateToken(key);
+    assert.equal(result.ok, true);
+    assert.equal(apiCalls, 1);
+    const stored = new LicenseStore(database).get();
+    assert.equal(stored?.plan !== "temp_master_override", true);
+  } finally {
+    database.close();
+  }
+});
+
+test("non-matching temporary master key falls back to the API", async () => {
+  let apiCalls = 0;
+  const { database, service } = createService({
+    now: () => Date.UTC(2026, 11, 26),
+    fetch: async () => {
+      apiCalls += 1;
+      return new Response(
+        JSON.stringify({
+          status: "expired",
+          server_time: Date.UTC(2026, 11, 26),
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+    tempMasterKeyHash: hashNormalizedMasterKey("DIFFERENT-KEY"),
+    config: {
+      apiUrl: "https://license.example.test",
+      webUrl: "https://license.example.test/buy",
+      publicKey: "unused",
+    },
+  });
+  try {
+    await service.initialize();
+    await service.activateToken("NOT-THE-MASTER-KEY");
+    assert.equal(apiCalls, 1);
+  } finally {
+    database.close();
+  }
+});
+
+test("disabled temporary master key falls back to the API", async () => {
+  const key = "TEMPORARY-MASTER-KEY";
+  let apiCalls = 0;
+  const { database, service } = createService({
+    now: () => Date.UTC(2026, 11, 26),
+    fetch: async () => {
+      apiCalls += 1;
+      return new Response(
+        JSON.stringify({
+          status: "expired",
+          server_time: Date.UTC(2026, 11, 26),
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+    tempMasterKeyEnabled: false,
+    tempMasterKeyHash: hashNormalizedMasterKey(key),
+    config: {
+      apiUrl: "https://license.example.test",
+      webUrl: "https://license.example.test/buy",
+      publicKey: "unused",
+    },
+  });
+  try {
+    await service.initialize();
+    await service.activateToken(key);
+    assert.equal(apiCalls, 1);
+  } finally {
+    database.close();
+  }
 });
 
 test("subscription plans carry the requested terms and device limits", () => {
@@ -172,7 +473,7 @@ test("license database migration persists a local trial record", async () => {
   let now = Date.UTC(2026, 0, 1);
   const { database, service } = createService({ now: () => now });
   try {
-    assert.equal(getSchemaVersion(database), 6);
+    assert.equal(getSchemaVersion(database), 7);
     await service.initialize();
     const trial = service.getStatus();
     assert.equal(trial.ok, true);

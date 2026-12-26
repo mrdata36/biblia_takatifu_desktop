@@ -23,7 +23,25 @@ export const LICENSE_PLANS = {
 } as const;
 
 export type LicensePlanId = keyof typeof LICENSE_PLANS;
+export type StoredLicensePlanId = LicensePlanId | "temp_master_override";
+export type LicenseSource = "remote_api" | "offline_master_key";
 export type LicenseStatus = "trial" | "active" | "expired" | "blocked";
+
+export function isUnexpiredTemporaryMasterOverride(
+  license: {
+    status: LicenseStatus;
+    plan: StoredLicensePlanId | null;
+    expiresAt: number | null;
+  } | null,
+  now = Date.now(),
+): boolean {
+  return (
+    license?.status === "active" &&
+    license.plan === "temp_master_override" &&
+    license.expiresAt !== null &&
+    license.expiresAt > now
+  );
+}
 
 export interface TrialState {
   status: "trial" | "expired" | "blocked";
