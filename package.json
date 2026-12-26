@@ -1,6 +1,6 @@
 {
   "name": "mrdata-bible-desktop",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "private": true,
   "productName": "BIBLIA TAKATIFU DESKTOP",
   "description": "A secure offline Bible reading desktop application.",
@@ -22,7 +22,7 @@
     "preview": "vite preview",
     "generate:brand-assets": "node scripts/generate-brand-assets.cjs",
     "dist": "npm run generate:brand-assets && npm run build && electron-builder",
-    "dist:linux": "npm run generate:brand-assets && npm run build && electron-builder --linux AppImage deb",
+    "dist:linux": "npm run generate:brand-assets && npm run build && electron-builder --linux AppImage deb rpm",
     "dist:win": "npm run generate:brand-assets && npm run build && electron-builder --win nsis",
     "dist:mac": "npm run generate:brand-assets && npm run build && electron-builder --mac dmg"
   },
@@ -74,12 +74,14 @@
       "category": "Education",
       "executableName": "biblia-takatifu-desktop",
       "maintainer": "Mrdata Tech <tzdatascientist36@gmail.com>",
+      "description": "A secure offline Bible reading desktop application.",
       "syncDesktopName": true,
       "synopsis": "Biblia Takatifu - Offline Bible reading and study",
       "icon": "build/icons",
       "target": [
         "AppImage",
-        "deb"
+        "deb",
+        "rpm"
       ]
     },
     "win": {
