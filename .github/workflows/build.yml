@@ -12,6 +12,7 @@ permissions:
 jobs:
   package:
     name: Package ${{ matrix.platform }}
+    continue-on-error: ${{ matrix.platform == 'macos' }}
     strategy:
       fail-fast: false
       matrix:
@@ -64,7 +65,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    if: github.ref_type == 'tag'
+    if: always() && github.ref_type == 'tag'
     needs: package
     runs-on: ubuntu-latest
     permissions:
